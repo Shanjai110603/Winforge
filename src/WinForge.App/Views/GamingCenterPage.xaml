@@ -1,0 +1,166 @@
+<Page
+    x:Class="WinForge.App.Views.GamingCenterPage"
+    xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+    xmlns:d="http://schemas.microsoft.com/expression/blend/2008"
+    xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006"
+    xmlns:vm="using:WinForge.App.ViewModels"
+    mc:Ignorable="d">
+
+    <ScrollViewer VerticalScrollBarVisibility="Auto" Padding="24,16,24,32">
+        <StackPanel Spacing="24">
+
+            <!-- Header -->
+            <Grid>
+                <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="*" />
+                    <ColumnDefinition Width="Auto" />
+                </Grid.ColumnDefinitions>
+
+                <StackPanel Spacing="4">
+                    <TextBlock Text="Gaming Center &amp; Low-Latency Tuning" Style="{ThemeResource TitleTextBlockStyle}" FontWeight="SemiBold" />
+                    <TextBlock Text="Hardware-accelerated scheduling, game detection, low-latency audio, and background memory priority." Style="{ThemeResource BodyTextBlockStyle}" Opacity="0.7" />
+                </StackPanel>
+
+                <Button Grid.Column="1"
+                        Style="{ThemeResource AccentButtonStyle}"
+                        Padding="16,8"
+                        CornerRadius="8"
+                        Command="{x:Bind ViewModel.BoostGamingPerformanceCommand}">
+                    <StackPanel Orientation="Horizontal" Spacing="8">
+                        <FontIcon Glyph="&#xE7FC;" FontSize="14" />
+                        <TextBlock Text="Boost Gaming Mode" FontWeight="SemiBold" />
+                    </StackPanel>
+                </Button>
+            </Grid>
+
+            <!-- Hardware & Windows Optimization Cards -->
+            <Grid ColumnSpacing="16" RowSpacing="16">
+                <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="*" />
+                    <ColumnDefinition Width="*" />
+                    <ColumnDefinition Width="*" />
+                </Grid.ColumnDefinitions>
+
+                <!-- Windows Game Mode -->
+                <Border Grid.Column="0" Background="{ThemeResource CardBackgroundFillColorDefaultBrush}" BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}" BorderThickness="1" CornerRadius="10" Padding="16">
+                    <StackPanel Spacing="10">
+                        <Grid>
+                            <TextBlock Text="Windows Game Mode" FontWeight="Medium" Opacity="0.75" />
+                            <FontIcon Glyph="&#xE7FC;" HorizontalAlignment="Right" FontSize="14" Opacity="0.6" />
+                        </Grid>
+                        <TextBlock Text="ACTIVE" FontSize="22" FontWeight="SemiBold" Foreground="{ThemeResource SystemFillColorSuccessBrush}" />
+                        <TextBlock Text="Windows 11 prioritizes CPU and GPU resources to active full-screen games." FontSize="11" Opacity="0.6" TextWrapping="Wrap" />
+                    </StackPanel>
+                </Border>
+
+                <!-- Hardware GPU Scheduling -->
+                <Border Grid.Column="1" Background="{ThemeResource CardBackgroundFillColorDefaultBrush}" BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}" BorderThickness="1" CornerRadius="10" Padding="16">
+                    <StackPanel Spacing="10">
+                        <Grid>
+                            <TextBlock Text="Hardware GPU Scheduling" FontWeight="Medium" Opacity="0.75" />
+                            <FontIcon Glyph="&#xE950;" HorizontalAlignment="Right" FontSize="14" Opacity="0.6" />
+                        </Grid>
+                        <TextBlock Text="HARDWARE 3D" FontSize="22" FontWeight="SemiBold" />
+                        <TextBlock Text="DirectX GPU scheduler reduces latency and offloads frame queue generation." FontSize="11" Opacity="0.6" TextWrapping="Wrap" />
+                    </StackPanel>
+                </Border>
+
+                <!-- Latency Tuning -->
+                <Border Grid.Column="2" Background="{ThemeResource CardBackgroundFillColorDefaultBrush}" BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}" BorderThickness="1" CornerRadius="10" Padding="16">
+                    <StackPanel Spacing="10">
+                        <Grid>
+                            <TextBlock Text="Low-Latency Audio &amp; Net" FontWeight="Medium" Opacity="0.75" />
+                            <FontIcon Glyph="&#xE88B;" HorizontalAlignment="Right" FontSize="14" Opacity="0.6" />
+                        </Grid>
+                        <TextBlock Text="OPTIMAL" FontSize="22" FontWeight="SemiBold" Foreground="{ThemeResource AccentAAFillColorDefaultBrush}" />
+                        <TextBlock Text="High-resolution multimedia timer active. Windows background telemetry throttled." FontSize="11" Opacity="0.6" TextWrapping="Wrap" />
+                    </StackPanel>
+                </Border>
+            </Grid>
+
+            <!-- Detected Game Launchers & Platforms -->
+            <Border Background="{ThemeResource CardBackgroundFillColorDefaultBrush}" BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}" BorderThickness="1" CornerRadius="10" Padding="18">
+                <StackPanel Spacing="14">
+                    <Grid>
+                        <StackPanel Orientation="Horizontal" Spacing="8">
+                            <FontIcon Glyph="&#xE71E;" FontSize="18" Foreground="{ThemeResource AccentAAFillColorDefaultBrush}" />
+                            <TextBlock Text="Detected Game Launchers &amp; Platforms" FontWeight="SemiBold" FontSize="15" />
+                        </StackPanel>
+                        <Button HorizontalAlignment="Right" Padding="8,4" CornerRadius="6" Command="{x:Bind ViewModel.RefreshHardwareAndGameStatusCommand}">
+                            <StackPanel Orientation="Horizontal" Spacing="6">
+                                <FontIcon Glyph="&#xE72C;" FontSize="12" />
+                                <TextBlock Text="Refresh" FontSize="12" />
+                            </StackPanel>
+                        </Button>
+                    </Grid>
+
+                    <ListView ItemsSource="{x:Bind ViewModel.DetectedLaunchers, Mode=OneWay}" SelectionMode="None">
+                        <ListView.ItemTemplate>
+                            <DataTemplate x:DataType="vm:GameLauncherItem">
+                                <Grid Padding="12,10" Margin="0,2" Background="{ThemeResource CardBackgroundFillColorSecondaryBrush}" CornerRadius="6">
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="Auto" />
+                                        <ColumnDefinition Width="*" />
+                                        <ColumnDefinition Width="Auto" />
+                                    </Grid.ColumnDefinitions>
+
+                                    <FontIcon Glyph="{x:Bind IconGlyph}" FontSize="18" Margin="0,0,12,0" Foreground="{ThemeResource AccentAAFillColorDefaultBrush}" VerticalAlignment="Center" />
+
+                                    <StackPanel Grid.Column="1" VerticalAlignment="Center">
+                                        <TextBlock Text="{x:Bind Name}" FontWeight="Medium" FontSize="13" />
+                                        <TextBlock Text="{x:Bind Path}" FontSize="11" Opacity="0.6" TextTrimming="CharacterEllipsis" />
+                                    </StackPanel>
+
+                                    <Border Grid.Column="2" Padding="8,3" CornerRadius="4" VerticalAlignment="Center">
+                                        <TextBlock Text="Installed &amp; Ready" FontSize="11" FontWeight="SemiBold" Foreground="{ThemeResource SystemFillColorSuccessBrush}" />
+                                    </Border>
+                                </Grid>
+                            </DataTemplate>
+                        </ListView.ItemTemplate>
+                    </ListView>
+                </StackPanel>
+            </Border>
+
+            <!-- Active Game Processes & High GPU Applications -->
+            <Border Background="{ThemeResource CardBackgroundFillColorDefaultBrush}" BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}" BorderThickness="1" CornerRadius="10" Padding="18">
+                <StackPanel Spacing="14">
+                    <StackPanel Orientation="Horizontal" Spacing="8">
+                        <FontIcon Glyph="&#xE7FC;" FontSize="18" Foreground="{ThemeResource AccentAAFillColorDefaultBrush}" />
+                        <TextBlock Text="Running Games &amp; High-Performance Runtimes" FontWeight="SemiBold" FontSize="15" />
+                    </StackPanel>
+
+                    <ListView ItemsSource="{x:Bind ViewModel.ActiveGames, Mode=OneWay}" SelectionMode="None">
+                        <ListView.ItemTemplate>
+                            <DataTemplate x:DataType="vm:RunningGameItem">
+                                <Grid Padding="12,10" Margin="0,2" Background="{ThemeResource CardBackgroundFillColorSecondaryBrush}" CornerRadius="6">
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="*" />
+                                        <ColumnDefinition Width="Auto" />
+                                        <ColumnDefinition Width="Auto" />
+                                    </Grid.ColumnDefinitions>
+
+                                    <StackPanel VerticalAlignment="Center">
+                                        <TextBlock Text="{x:Bind WindowTitle}" FontWeight="SemiBold" FontSize="13" />
+                                        <TextBlock Text="{x:Bind ProcessName}" FontSize="11" Opacity="0.6" />
+                                    </StackPanel>
+
+                                    <TextBlock Grid.Column="1" Text="{x:Bind RamMb}" Margin="16,0" FontSize="12" Opacity="0.75" VerticalAlignment="Center" />
+
+                                    <Border Grid.Column="2" Background="{ThemeResource AccentAAFillColorDefaultBrush}" Padding="8,3" CornerRadius="4" VerticalAlignment="Center">
+                                        <TextBlock Text="High Priority" FontSize="10" FontWeight="SemiBold" Foreground="White" />
+                                    </Border>
+                                </Grid>
+                            </DataTemplate>
+                        </ListView.ItemTemplate>
+                    </ListView>
+                </StackPanel>
+            </Border>
+
+            <!-- Status Banner -->
+            <Border Background="{ThemeResource CardBackgroundFillColorSecondaryBrush}" CornerRadius="8" Padding="12,8">
+                <TextBlock Text="{x:Bind ViewModel.StatusMessage, Mode=OneWay}" FontSize="12" Opacity="0.8" />
+            </Border>
+        </StackPanel>
+    </ScrollViewer>
+</Page>

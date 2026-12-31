@@ -1,0 +1,644 @@
+<Page
+    x:Class="WinForge.App.Views.FileIntelligencePage"
+    x:Name="RootPage"
+    xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+    xmlns:d="http://schemas.microsoft.com/expression/blend/2008"
+    xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006"
+    xmlns:vm="using:WinForge.App.ViewModels"
+    xmlns:files="using:WinForge.Core.Files"
+    mc:Ignorable="d">
+
+    <Grid Padding="32,24,32,32">
+        <Grid.RowDefinitions>
+            <RowDefinition Height="Auto"/>
+            <RowDefinition Height="*"/>
+        </Grid.RowDefinitions>
+
+        <!-- Header -->
+        <StackPanel Grid.Row="0" Margin="0,0,0,20">
+            <TextBlock Text="File Intelligence Center" Style="{StaticResource TitleTextBlockStyle}" FontWeight="Bold"/>
+            <TextBlock Text="PowerToys-grade bulk renaming, intelligent multi-tier duplicate deduplication, and file operations."
+                       Style="{StaticResource BodyTextBlockStyle}" Opacity="0.7" Margin="0,4,0,0"/>
+        </StackPanel>
+
+        <!-- Main Tab Control -->
+        <TabView Grid.Row="1" IsAddTabButtonVisible="False">
+            <!-- TAB 1: Bulk Rename Studio -->
+            <TabViewItem Header="Bulk Rename Studio">
+                <TabViewItem.IconSource>
+                    <FontIconSource Glyph="&#xE8AC;"/>
+                </TabViewItem.IconSource>
+
+                <Grid RowSpacing="16" Margin="0,16,0,0">
+                    <Grid.RowDefinitions>
+                        <RowDefinition Height="Auto"/>
+                        <RowDefinition Height="Auto"/>
+                        <RowDefinition Height="Auto"/>
+                        <RowDefinition Height="*"/>
+                    </Grid.RowDefinitions>
+
+                    <!-- Folder Selector Bar -->
+                    <Border Grid.Row="0" Background="{ThemeResource CardBackgroundFillColorDefaultBrush}"
+                            BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}" BorderThickness="1"
+                            CornerRadius="8" Padding="16">
+                        <Grid ColumnSpacing="12">
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="*"/>
+                                <ColumnDefinition Width="Auto"/>
+                                <ColumnDefinition Width="Auto"/>
+                            </Grid.ColumnDefinitions>
+
+                            <TextBox Grid.Column="0" Header="Target Folder Path" Text="{x:Bind ViewModel.RenameFolderPath, Mode=TwoWay}"
+                                     PlaceholderText="e.g. C:\Users\Username\Pictures\Trip2026"/>
+                            <Button Grid.Column="1" VerticalAlignment="Bottom" Click="BrowseFolder_Click">
+                                <StackPanel Orientation="Horizontal" Spacing="6">
+                                    <FontIcon Glyph="&#xED25;" FontSize="14"/>
+                                    <TextBlock Text="Browse Folder"/>
+                                </StackPanel>
+                            </Button>
+                            <Button Grid.Column="2" Style="{StaticResource AccentButtonStyle}" VerticalAlignment="Bottom"
+                                    Command="{x:Bind ViewModel.RefreshRenamePreviewCommand}">
+                                <StackPanel Orientation="Horizontal" Spacing="6">
+                                    <FontIcon Glyph="&#xE72C;" FontSize="14"/>
+                                    <TextBlock Text="Generate Preview"/>
+                                </StackPanel>
+                            </Button>
+                        </Grid>
+                    </Border>
+
+                    <!-- Rename Rules Configuration Panel -->
+                    <Border Grid.Row="1" Background="{ThemeResource CardBackgroundFillColorDefaultBrush}"
+                            BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}" BorderThickness="1"
+                            CornerRadius="8" Padding="16">
+                        <Grid ColumnSpacing="20" RowSpacing="12">
+                            <Grid.RowDefinitions>
+                                <RowDefinition Height="Auto"/>
+                                <RowDefinition Height="Auto"/>
+                            </Grid.RowDefinitions>
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="*"/>
+                                <ColumnDefinition Width="*"/>
+                                <ColumnDefinition Width="*"/>
+                                <ColumnDefinition Width="*"/>
+                            </Grid.ColumnDefinitions>
+
+                            <!-- Find & Replace -->
+                            <TextBox Grid.Row="0" Grid.Column="0" Header="Find Text / Pattern" Text="{x:Bind ViewModel.FindText, Mode=TwoWay}"
+                                     PlaceholderText="Text or Regex"/>
+                            <TextBox Grid.Row="0" Grid.Column="1" Header="Replace With" Text="{x:Bind ViewModel.ReplaceText, Mode=TwoWay}"
+                                     PlaceholderText="Replacement"/>
+                            <TextBox Grid.Row="0" Grid.Column="2" Header="Prefix" Text="{x:Bind ViewModel.Prefix, Mode=TwoWay}"
+                                     PlaceholderText="Prepend to name"/>
+                            <TextBox Grid.Row="0" Grid.Column="3" Header="Suffix" Text="{x:Bind ViewModel.Suffix, Mode=TwoWay}"
+                                     PlaceholderText="Append to name"/>
+
+                            <!-- Options Row -->
+                            <StackPanel Grid.Row="1" Grid.Column="0" Orientation="Horizontal" Spacing="16" VerticalAlignment="Center">
+                                <CheckBox Content="Match Case" IsChecked="{x:Bind ViewModel.MatchCase, Mode=TwoWay}"/>
+                                <CheckBox Content="Regex" IsChecked="{x:Bind ViewModel.UseRegex, Mode=TwoWay}"/>
+                            </StackPanel>
+
+                            <ComboBox Grid.Row="1" Grid.Column="1" Header="Letter Case Transform" SelectedIndex="{x:Bind ViewModel.SelectedCaseTransformIndex, Mode=TwoWay}"
+                                      HorizontalAlignment="Stretch">
+                                <ComboBoxItem Content="Keep Original Case"/>
+                                <ComboBoxItem Content="lowercase"/>
+                                <ComboBoxItem Content="UPPERCASE"/>
+                                <ComboBoxItem Content="Title Case"/>
+                                <ComboBoxItem Content="Sentence case"/>
+                            </ComboBox>
+
+                            <StackPanel Grid.Row="1" Grid.Column="2" Orientation="Horizontal" Spacing="10" VerticalAlignment="Center">
+                                <CheckBox Content="Sequential Numbering" IsChecked="{x:Bind ViewModel.AddNumbering, Mode=TwoWay}"/>
+                            </StackPanel>
+
+                            <TextBox Grid.Row="1" Grid.Column="3" Header="Change Extension" Text="{x:Bind ViewModel.NewExtension, Mode=TwoWay}"
+                                     PlaceholderText="e.g. png or keep empty"/>
+                        </Grid>
+                    </Border>
+
+                    <!-- Action Bar & Status -->
+                    <Grid Grid.Row="2" ColumnSpacing="12">
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="*"/>
+                            <ColumnDefinition Width="Auto"/>
+                            <ColumnDefinition Width="Auto"/>
+                        </Grid.ColumnDefinitions>
+
+                        <InfoBar Grid.Column="0" IsOpen="True" IsClosable="False"
+                                 Severity="Informational" Message="{x:Bind ViewModel.RenameStatusMessage, Mode=OneWay}"/>
+
+                        <Button Grid.Column="1" Content="Undo Last Rename"
+                                Command="{x:Bind ViewModel.UndoRenameCommand}"/>
+
+                        <Button Grid.Column="2" Style="{StaticResource AccentButtonStyle}"
+                                Content="Execute Batch Rename"
+                                IsEnabled="{x:Bind ViewModel.CanExecuteRename, Mode=OneWay}"
+                                Command="{x:Bind ViewModel.ExecuteRenameCommand}"/>
+                    </Grid>
+
+                    <!-- Preview Table -->
+                    <Border Grid.Row="3" Background="{ThemeResource CardBackgroundFillColorDefaultBrush}"
+                            BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}" BorderThickness="1"
+                            CornerRadius="8" Padding="12">
+                        <ListView ItemsSource="{x:Bind ViewModel.PreviewItems, Mode=OneWay}" SelectionMode="None">
+                            <ListView.HeaderTemplate>
+                                <DataTemplate>
+                                    <Grid ColumnSpacing="16" Padding="12,8" BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}" BorderThickness="0,0,0,1">
+                                        <Grid.ColumnDefinitions>
+                                            <ColumnDefinition Width="140"/>
+                                            <ColumnDefinition Width="*"/>
+                                            <ColumnDefinition Width="*"/>
+                                            <ColumnDefinition Width="200"/>
+                                        </Grid.ColumnDefinitions>
+                                        <TextBlock Grid.Column="0" Text="Status" FontWeight="SemiBold"/>
+                                        <TextBlock Grid.Column="1" Text="Current Filename" FontWeight="SemiBold"/>
+                                        <TextBlock Grid.Column="2" Text="New Filename (Preview)" FontWeight="SemiBold"/>
+                                        <TextBlock Grid.Column="3" Text="Diagnostics" FontWeight="SemiBold"/>
+                                    </Grid>
+                                </DataTemplate>
+                            </ListView.HeaderTemplate>
+
+                            <ListView.ItemTemplate>
+                                <DataTemplate x:DataType="files:RenamePreviewItem">
+                                    <Grid ColumnSpacing="16" Padding="12,8">
+                                        <Grid.ColumnDefinitions>
+                                            <ColumnDefinition Width="140"/>
+                                            <ColumnDefinition Width="*"/>
+                                            <ColumnDefinition Width="*"/>
+                                            <ColumnDefinition Width="200"/>
+                                        </Grid.ColumnDefinitions>
+
+                                        <TextBlock Grid.Column="0" Text="{x:Bind Status}" VerticalAlignment="Center" FontWeight="SemiBold"/>
+                                        <TextBlock Grid.Column="1" Text="{x:Bind OriginalFileName}" VerticalAlignment="Center" TextTrimming="CharacterEllipsis"/>
+                                        <TextBlock Grid.Column="2" Text="{x:Bind NewFileName}" VerticalAlignment="Center" Foreground="{ThemeResource AccentTextFillColorPrimaryBrush}" FontWeight="SemiBold" TextTrimming="CharacterEllipsis"/>
+                                        <TextBlock Grid.Column="3" Text="{x:Bind ConflictMessage}" VerticalAlignment="Center" Foreground="{ThemeResource SystemFillColorCriticalBrush}" TextTrimming="CharacterEllipsis"/>
+                                    </Grid>
+                                </DataTemplate>
+                            </ListView.ItemTemplate>
+                        </ListView>
+                    </Border>
+                </Grid>
+            </TabViewItem>
+
+            <!-- TAB 2: Duplicate Intelligence -->
+            <TabViewItem Header="Duplicate Finder &amp; Deduplication">
+                <TabViewItem.IconSource>
+                    <FontIconSource Glyph="&#xE8B9;"/>
+                </TabViewItem.IconSource>
+
+                <Grid RowSpacing="16" Margin="0,16,0,0">
+                    <Grid.RowDefinitions>
+                        <RowDefinition Height="Auto"/>
+                        <RowDefinition Height="Auto"/>
+                        <RowDefinition Height="*"/>
+                    </Grid.RowDefinitions>
+
+                    <!-- Scan Path & Start Bar -->
+                    <Border Grid.Row="0" Background="{ThemeResource CardBackgroundFillColorDefaultBrush}"
+                            BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}" BorderThickness="1"
+                            CornerRadius="8" Padding="16">
+                        <Grid ColumnSpacing="12">
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="*"/>
+                                <ColumnDefinition Width="Auto"/>
+                                <ColumnDefinition Width="Auto"/>
+                            </Grid.ColumnDefinitions>
+
+                            <TextBox Grid.Column="0" Header="Scan Target Directory" Text="{x:Bind ViewModel.DuplicateScanPath, Mode=TwoWay}"
+                                     PlaceholderText="e.g. C:\Users\Username\Downloads"/>
+                            <Button Grid.Column="1" VerticalAlignment="Bottom" Click="BrowseDuplicateFolder_Click">
+                                <StackPanel Orientation="Horizontal" Spacing="6">
+                                    <FontIcon Glyph="&#xED25;" FontSize="14"/>
+                                    <TextBlock Text="Browse Folder"/>
+                                </StackPanel>
+                            </Button>
+                            <Button Grid.Column="2" Style="{StaticResource AccentButtonStyle}" VerticalAlignment="Bottom"
+                                    Command="{x:Bind ViewModel.ScanDuplicatesCommand}">
+                                <StackPanel Orientation="Horizontal" Spacing="6">
+                                    <FontIcon Glyph="&#xE71E;" FontSize="14"/>
+                                    <TextBlock Text="Scan Duplicates"/>
+                                </StackPanel>
+                            </Button>
+                        </Grid>
+                    </Border>
+
+                    <!-- Stats & Policy Action Bar -->
+                    <Grid Grid.Row="1" ColumnSpacing="16">
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="*"/>
+                            <ColumnDefinition Width="Auto"/>
+                            <ColumnDefinition Width="Auto"/>
+                            <ColumnDefinition Width="Auto"/>
+                        </Grid.ColumnDefinitions>
+
+                        <StackPanel Grid.Column="0" VerticalAlignment="Center">
+                            <TextBlock Text="{x:Bind ViewModel.DuplicateScanProgress, Mode=OneWay}"
+                                       Style="{StaticResource BodyTextBlockStyle}" FontWeight="SemiBold"/>
+                        </StackPanel>
+
+                        <Button Grid.Column="1" Content="Auto-Select: Keep Oldest"
+                                Command="{x:Bind ViewModel.ApplyKeepOldestPolicyCommand}"/>
+
+                        <Button Grid.Column="2" Content="Auto-Select: Keep Newest"
+                                Command="{x:Bind ViewModel.ApplyKeepNewestPolicyCommand}"/>
+
+                        <Button Grid.Column="3" Style="{StaticResource AccentButtonStyle}"
+                                Background="{ThemeResource SystemFillColorCriticalBrush}"
+                                Foreground="White"
+                                Content="Recycle Selected Duplicates"
+                                Command="{x:Bind ViewModel.DeleteDuplicatesCommand}"/>
+                    </Grid>
+
+                    <!-- Duplicate Groups List -->
+                    <Border Grid.Row="2" Background="{ThemeResource CardBackgroundFillColorDefaultBrush}"
+                            BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}" BorderThickness="1"
+                            CornerRadius="8" Padding="12">
+                        <ListView ItemsSource="{x:Bind ViewModel.DuplicateGroups, Mode=OneWay}" SelectionMode="None">
+                            <ListView.ItemTemplate>
+                                <DataTemplate x:DataType="files:DuplicateGroup">
+                                    <Border Background="{ThemeResource LayerFillColorDefaultBrush}" CornerRadius="6"
+                                            Padding="14" Margin="0,0,0,12" BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}" BorderThickness="1">
+                                        <StackPanel Spacing="10">
+                                            <!-- Group Header -->
+                                            <Grid>
+                                                <Grid.ColumnDefinitions>
+                                                    <ColumnDefinition Width="*"/>
+                                                    <ColumnDefinition Width="Auto"/>
+                                                </Grid.ColumnDefinitions>
+                                                <StackPanel Grid.Column="0" Orientation="Horizontal" Spacing="8">
+                                                    <FontIcon Glyph="&#xE8B9;" FontSize="16" Foreground="{ThemeResource AccentTextFillColorPrimaryBrush}"/>
+                                                    <TextBlock Text="{x:Bind Items.Count, Mode=OneTime}" FontWeight="Bold"/>
+                                                    <TextBlock Text="Identical Copies" FontWeight="SemiBold"/>
+                                                </StackPanel>
+                                                <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="6">
+                                                    <TextBlock Text="Wasted:" Opacity="0.7"/>
+                                                    <TextBlock Text="{x:Bind FormattedWastedBytes, Mode=OneTime}" FontWeight="Bold" Foreground="{ThemeResource SystemFillColorCautionBrush}"/>
+                                                </StackPanel>
+                                            </Grid>
+
+                                            <!-- Files in group -->
+                                            <ItemsControl ItemsSource="{x:Bind Items}">
+                                                <ItemsControl.ItemTemplate>
+                                                    <DataTemplate x:DataType="files:DuplicateFileItem">
+                                                        <Grid ColumnSpacing="12" Padding="0,4">
+                                                            <Grid.ColumnDefinitions>
+                                                                <ColumnDefinition Width="Auto"/>
+                                                                <ColumnDefinition Width="*"/>
+                                                                <ColumnDefinition Width="Auto"/>
+                                                            </Grid.ColumnDefinitions>
+
+                                                            <CheckBox Grid.Column="0" IsChecked="{x:Bind IsSelectedForRemoval, Mode=TwoWay}"/>
+                                                            <StackPanel Grid.Column="1" VerticalAlignment="Center">
+                                                                <TextBlock Text="{x:Bind FileName}" FontWeight="SemiBold"/>
+                                                                <TextBlock Text="{x:Bind FullPath}" Opacity="0.6" FontSize="11" TextTrimming="CharacterEllipsis"/>
+                                                            </StackPanel>
+                                                            <TextBlock Grid.Column="2" Text="{x:Bind FormattedSize}" VerticalAlignment="Center" Opacity="0.8"/>
+                                                        </Grid>
+                                                    </DataTemplate>
+                                                </ItemsControl.ItemTemplate>
+                                            </ItemsControl>
+                                        </StackPanel>
+                                    </Border>
+                                </DataTemplate>
+                            </ListView.ItemTemplate>
+                        </ListView>
+                    </Border>
+                </Grid>
+            </TabViewItem>
+
+            <!-- TAB 3: Cryptographic Checksum & Hash Verifier -->
+            <TabViewItem Header="Checksum &amp; Hash Verifier">
+                <TabViewItem.IconSource>
+                    <FontIconSource Glyph="&#xE8D7;"/>
+                </TabViewItem.IconSource>
+
+                <ScrollViewer VerticalScrollBarVisibility="Auto" Margin="0,16,0,0">
+                    <StackPanel Spacing="16">
+                        <!-- File Picker Bar -->
+                        <Border Background="{ThemeResource CardBackgroundFillColorDefaultBrush}"
+                                BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}" BorderThickness="1"
+                                CornerRadius="8" Padding="16">
+                            <Grid ColumnSpacing="12">
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="*"/>
+                                    <ColumnDefinition Width="Auto"/>
+                                    <ColumnDefinition Width="Auto"/>
+                                </Grid.ColumnDefinitions>
+
+                                <TextBox Grid.Column="0" Header="Target File for Hash Calculation"
+                                         Text="{x:Bind ViewModel.ChecksumFilePath, Mode=TwoWay}"
+                                         PlaceholderText="Select or paste absolute path to file (e.g. C:\Downloads\installer.iso)"/>
+                                <Button Grid.Column="1" VerticalAlignment="Bottom" Click="BrowseChecksumFile_Click">
+                                    <StackPanel Orientation="Horizontal" Spacing="6">
+                                        <FontIcon Glyph="&#xE8E5;" FontSize="14"/>
+                                        <TextBlock Text="Choose File"/>
+                                    </StackPanel>
+                                </Button>
+                                <Button Grid.Column="2" Style="{StaticResource AccentButtonStyle}" VerticalAlignment="Bottom"
+                                        Command="{x:Bind ViewModel.ComputeChecksumsCommand}">
+                                    <StackPanel Orientation="Horizontal" Spacing="6">
+                                        <FontIcon Glyph="&#xE72C;" FontSize="14"/>
+                                        <TextBlock Text="Calculate Hashes"/>
+                                    </StackPanel>
+                                </Button>
+                            </Grid>
+                        </Border>
+
+                        <!-- Progress indicator -->
+                        <ProgressBar IsIndeterminate="False" Value="{x:Bind ViewModel.ChecksumProgressValue, Mode=OneWay}"
+                                     Maximum="100"
+                                     Visibility="{x:Bind ViewModel.IsChecksumComputing, Mode=OneWay}"/>
+
+                        <!-- File Info & Status -->
+                        <Border Background="{ThemeResource LayerFillColorDefaultBrush}"
+                                BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}" BorderThickness="1"
+                                CornerRadius="8" Padding="16">
+                            <Grid ColumnSpacing="16">
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="*"/>
+                                    <ColumnDefinition Width="Auto"/>
+                                </Grid.ColumnDefinitions>
+                                <StackPanel Grid.Column="0" Spacing="4">
+                                    <TextBlock Text="{x:Bind ViewModel.ChecksumFileInfoText, Mode=OneWay}"
+                                               FontWeight="SemiBold" Style="{StaticResource SubtitleTextBlockStyle}"/>
+                                    <TextBlock Text="{x:Bind ViewModel.ChecksumStatusMessage, Mode=OneWay}"
+                                               Opacity="0.7"/>
+                                </StackPanel>
+                                <ProgressRing Grid.Column="1" IsActive="{x:Bind ViewModel.IsChecksumComputing, Mode=OneWay}"
+                                              Width="24" Height="24" VerticalAlignment="Center"/>
+                            </Grid>
+                        </Border>
+
+                        <!-- Expected Hash Comparison & Integrity Check -->
+                        <Border Background="{ThemeResource CardBackgroundFillColorDefaultBrush}"
+                                BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}" BorderThickness="1"
+                                CornerRadius="8" Padding="16">
+                            <StackPanel Spacing="12">
+                                <TextBlock Text="Integrity Verification (Compare with Expected Hash)" FontWeight="Bold" Style="{StaticResource SubtitleTextBlockStyle}"/>
+                                <Grid ColumnSpacing="12">
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="*"/>
+                                        <ColumnDefinition Width="Auto"/>
+                                    </Grid.ColumnDefinitions>
+                                    <TextBox Grid.Column="0" Header="Expected Checksum (SHA-256, SHA-1, MD5, SHA-512)"
+                                             Text="{x:Bind ViewModel.ExpectedHash, Mode=TwoWay}"
+                                             PlaceholderText="Paste publisher's provided hash to verify authenticity"/>
+                                    <Button Grid.Column="1" VerticalAlignment="Bottom" Style="{StaticResource AccentButtonStyle}"
+                                            Command="{x:Bind ViewModel.VerifyExpectedHashCommand}">
+                                        <StackPanel Orientation="Horizontal" Spacing="6">
+                                            <FontIcon Glyph="&#xE73E;" FontSize="14"/>
+                                            <TextBlock Text="Verify Hash"/>
+                                        </StackPanel>
+                                    </Button>
+                                </Grid>
+
+                                <!-- Match / Mismatch Result Banner -->
+                                <Border Background="{ThemeResource LayerFillColorDefaultBrush}"
+                                        CornerRadius="6" Padding="12"
+                                        Visibility="{x:Bind ViewModel.HasVerificationResult, Mode=OneWay}">
+                                    <StackPanel Orientation="Horizontal" Spacing="10">
+                                        <FontIcon Glyph="&#xE73E;" Foreground="{ThemeResource SystemFillColorSuccessBrush}"
+                                                  Visibility="{x:Bind ViewModel.IsHashMatched, Mode=OneWay}"/>
+                                        <FontIcon Glyph="&#xE783;" Foreground="{ThemeResource SystemFillColorCriticalBrush}"
+                                                  Visibility="{x:Bind ViewModel.IsHashMatched, Converter={StaticResource BoolNegationConverter}, Mode=OneWay, FallbackValue=Collapsed}"/>
+                                        <TextBlock Text="{x:Bind ViewModel.VerificationMessage, Mode=OneWay}"
+                                                   FontWeight="SemiBold" VerticalAlignment="Center"/>
+                                    </StackPanel>
+                                </Border>
+                            </StackPanel>
+                        </Border>
+
+                        <!-- Hashes Display Cards -->
+                        <Grid ColumnSpacing="16" RowSpacing="16">
+                            <Grid.RowDefinitions>
+                                <RowDefinition Height="Auto"/>
+                                <RowDefinition Height="Auto"/>
+                            </Grid.RowDefinitions>
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="*"/>
+                                <ColumnDefinition Width="*"/>
+                            </Grid.ColumnDefinitions>
+
+                            <!-- SHA-256 (Industry standard) -->
+                            <Border Grid.Row="0" Grid.Column="0" Background="{ThemeResource CardBackgroundFillColorDefaultBrush}"
+                                    BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}" BorderThickness="1"
+                                    CornerRadius="8" Padding="14">
+                                <StackPanel Spacing="8">
+                                    <Grid>
+                                        <TextBlock Text="SHA-256 (Recommended)" FontWeight="Bold"/>
+                                        <Button HorizontalAlignment="Right" Click="CopyHash_Click" Tag="{x:Bind ViewModel.Sha256Hash, Mode=OneWay}">
+                                            <StackPanel Orientation="Horizontal" Spacing="4">
+                                                <FontIcon Glyph="&#xE8C8;" FontSize="12"/>
+                                                <TextBlock Text="Copy" FontSize="11"/>
+                                            </StackPanel>
+                                        </Button>
+                                    </Grid>
+                                    <TextBox IsReadOnly="True" Text="{x:Bind ViewModel.Sha256Hash, Mode=OneWay}"
+                                             FontFamily="Consolas" TextWrapping="Wrap"/>
+                                </StackPanel>
+                            </Border>
+
+                            <!-- SHA-512 (Ultra-high security) -->
+                            <Border Grid.Row="0" Grid.Column="1" Background="{ThemeResource CardBackgroundFillColorDefaultBrush}"
+                                    BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}" BorderThickness="1"
+                                    CornerRadius="8" Padding="14">
+                                <StackPanel Spacing="8">
+                                    <Grid>
+                                        <TextBlock Text="SHA-512" FontWeight="Bold"/>
+                                        <Button HorizontalAlignment="Right" Click="CopyHash_Click" Tag="{x:Bind ViewModel.Sha512Hash, Mode=OneWay}">
+                                            <StackPanel Orientation="Horizontal" Spacing="4">
+                                                <FontIcon Glyph="&#xE8C8;" FontSize="12"/>
+                                                <TextBlock Text="Copy" FontSize="11"/>
+                                            </StackPanel>
+                                        </Button>
+                                    </Grid>
+                                    <TextBox IsReadOnly="True" Text="{x:Bind ViewModel.Sha512Hash, Mode=OneWay}"
+                                             FontFamily="Consolas" TextWrapping="Wrap"/>
+                                </StackPanel>
+                            </Border>
+
+                            <!-- SHA-1 (Legacy / Git) -->
+                            <Border Grid.Row="1" Grid.Column="0" Background="{ThemeResource CardBackgroundFillColorDefaultBrush}"
+                                    BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}" BorderThickness="1"
+                                    CornerRadius="8" Padding="14">
+                                <StackPanel Spacing="8">
+                                    <Grid>
+                                        <TextBlock Text="SHA-1" FontWeight="Bold"/>
+                                        <Button HorizontalAlignment="Right" Click="CopyHash_Click" Tag="{x:Bind ViewModel.Sha1Hash, Mode=OneWay}">
+                                            <StackPanel Orientation="Horizontal" Spacing="4">
+                                                <FontIcon Glyph="&#xE8C8;" FontSize="12"/>
+                                                <TextBlock Text="Copy" FontSize="11"/>
+                                            </StackPanel>
+                                        </Button>
+                                    </Grid>
+                                    <TextBox IsReadOnly="True" Text="{x:Bind ViewModel.Sha1Hash, Mode=OneWay}"
+                                             FontFamily="Consolas" TextWrapping="Wrap"/>
+                                </StackPanel>
+                            </Border>
+
+                            <!-- MD5 (Legacy quick hash) -->
+                            <Border Grid.Row="1" Grid.Column="1" Background="{ThemeResource CardBackgroundFillColorDefaultBrush}"
+                                    BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}" BorderThickness="1"
+                                    CornerRadius="8" Padding="14">
+                                <StackPanel Spacing="8">
+                                    <Grid>
+                                        <TextBlock Text="MD5" FontWeight="Bold"/>
+                                        <Button HorizontalAlignment="Right" Click="CopyHash_Click" Tag="{x:Bind ViewModel.Md5Hash, Mode=OneWay}">
+                                            <StackPanel Orientation="Horizontal" Spacing="4">
+                                                <FontIcon Glyph="&#xE8C8;" FontSize="12"/>
+                                                <TextBlock Text="Copy" FontSize="11"/>
+                                            </StackPanel>
+                                        </Button>
+                                    </Grid>
+                                    <TextBox IsReadOnly="True" Text="{x:Bind ViewModel.Md5Hash, Mode=OneWay}"
+                                             FontFamily="Consolas" TextWrapping="Wrap"/>
+                                </StackPanel>
+                            </Border>
+                        </Grid>
+                    </StackPanel>
+                </ScrollViewer>
+            </TabViewItem>
+
+            <!-- TAB 4: Smart File Organizer -->
+            <TabViewItem Header="Smart File Organizer">
+                <TabViewItem.IconSource>
+                    <FontIconSource Glyph="&#xED25;"/>
+                </TabViewItem.IconSource>
+
+                <Grid RowSpacing="16" Margin="0,16,0,0">
+                    <Grid.RowDefinitions>
+                        <RowDefinition Height="Auto"/>
+                        <RowDefinition Height="Auto"/>
+                        <RowDefinition Height="*"/>
+                    </Grid.RowDefinitions>
+
+                    <!-- Folder Selector Bar -->
+                    <Border Grid.Row="0" Background="{ThemeResource CardBackgroundFillColorDefaultBrush}"
+                            BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}" BorderThickness="1"
+                            CornerRadius="8" Padding="16">
+                        <Grid ColumnSpacing="12">
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="*"/>
+                                <ColumnDefinition Width="Auto"/>
+                            </Grid.ColumnDefinitions>
+
+                            <TextBox Grid.Column="0" Header="Target Folder to Organize (e.g. Downloads, Desktop)"
+                                     Text="{x:Bind ViewModel.OrganizerFolderPath, Mode=TwoWay}"
+                                     PlaceholderText="e.g. C:\Users\Username\Downloads"/>
+                            <Button Grid.Column="1" VerticalAlignment="Bottom" Click="BrowseOrganizerFolder_Click">
+                                <StackPanel Orientation="Horizontal" Spacing="6">
+                                    <FontIcon Glyph="&#xED25;" FontSize="14"/>
+                                    <TextBlock Text="Browse Folder"/>
+                                </StackPanel>
+                            </Button>
+                        </Grid>
+                    </Border>
+
+                    <!-- Organizer Configuration & Action Bar -->
+                    <Border Grid.Row="1" Background="{ThemeResource CardBackgroundFillColorDefaultBrush}"
+                            BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}" BorderThickness="1"
+                            CornerRadius="8" Padding="16">
+                        <Grid ColumnSpacing="16" RowSpacing="12">
+                            <Grid.RowDefinitions>
+                                <RowDefinition Height="Auto"/>
+                            </Grid.RowDefinitions>
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="280"/>
+                                <ColumnDefinition Width="Auto"/>
+                                <ColumnDefinition Width="*"/>
+                                <ColumnDefinition Width="Auto"/>
+                                <ColumnDefinition Width="Auto"/>
+                                <ColumnDefinition Width="Auto"/>
+                            </Grid.ColumnDefinitions>
+
+                            <ComboBox Grid.Column="0" Header="Organization Strategy"
+                                      SelectedIndex="{x:Bind ViewModel.SelectedStrategyIndex, Mode=TwoWay}"
+                                      HorizontalAlignment="Stretch">
+                                <ComboBoxItem Content="By Category (Docs, Images, Media, Archives)"/>
+                                <ComboBoxItem Content="By Extension (.pdf, .jpg, .zip, etc.)"/>
+                                <ComboBoxItem Content="By Creation Date (YYYY-MM folders)"/>
+                            </ComboBox>
+
+                            <CheckBox Grid.Column="1" Content="Include Subdirectories"
+                                      IsChecked="{x:Bind ViewModel.OrganizerIncludeSubdirectories, Mode=TwoWay}"
+                                      VerticalAlignment="Bottom"/>
+
+                            <StackPanel Grid.Column="2" VerticalAlignment="Center">
+                                <TextBlock Text="{x:Bind ViewModel.OrganizerSummaryText, Mode=OneWay}"
+                                           FontWeight="SemiBold"/>
+                                <TextBlock Text="{x:Bind ViewModel.OrganizerStatusMessage, Mode=OneWay}"
+                                           Opacity="0.7" FontSize="12"/>
+                            </StackPanel>
+
+                            <Button Grid.Column="3" VerticalAlignment="Bottom"
+                                    Command="{x:Bind ViewModel.PreviewOrganizerCommand}">
+                                <StackPanel Orientation="Horizontal" Spacing="6">
+                                    <FontIcon Glyph="&#xE72C;" FontSize="14"/>
+                                    <TextBlock Text="Preview Moves"/>
+                                </StackPanel>
+                            </Button>
+
+                            <Button Grid.Column="4" Style="{StaticResource AccentButtonStyle}" VerticalAlignment="Bottom"
+                                    Command="{x:Bind ViewModel.ExecuteOrganizerCommand}">
+                                <StackPanel Orientation="Horizontal" Spacing="6">
+                                    <FontIcon Glyph="&#xE8B7;" FontSize="14"/>
+                                    <TextBlock Text="Organize Now"/>
+                                </StackPanel>
+                            </Button>
+
+                            <Button Grid.Column="5" VerticalAlignment="Bottom"
+                                    IsEnabled="{x:Bind ViewModel.CanUndoOrganizer, Mode=OneWay}"
+                                    Command="{x:Bind ViewModel.UndoOrganizerCommand}">
+                                <StackPanel Orientation="Horizontal" Spacing="6">
+                                    <FontIcon Glyph="&#xE7A7;" FontSize="14"/>
+                                    <TextBlock Text="Undo Last Organization"/>
+                                </StackPanel>
+                            </Button>
+                        </Grid>
+                    </Border>
+
+                    <!-- Planned Moves List -->
+                    <Border Grid.Row="2" Background="{ThemeResource CardBackgroundFillColorDefaultBrush}"
+                            BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}" BorderThickness="1"
+                            CornerRadius="8" Padding="12">
+                        <ListView ItemsSource="{x:Bind ViewModel.OrganizerPreviewMoves, Mode=OneWay}" SelectionMode="None">
+                            <ListView.Header>
+                                <Grid ColumnSpacing="12" Padding="8,4" BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}" BorderThickness="0,0,0,1" Margin="0,0,0,8">
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="150"/>
+                                        <ColumnDefinition Width="220"/>
+                                        <ColumnDefinition Width="*"/>
+                                        <ColumnDefinition Width="100"/>
+                                    </Grid.ColumnDefinitions>
+                                    <TextBlock Grid.Column="0" Text="Target Category" FontWeight="Bold" Opacity="0.7"/>
+                                    <TextBlock Grid.Column="1" Text="File Name" FontWeight="Bold" Opacity="0.7"/>
+                                    <TextBlock Grid.Column="2" Text="New Destination Path" FontWeight="Bold" Opacity="0.7"/>
+                                    <TextBlock Grid.Column="3" Text="Size" FontWeight="Bold" Opacity="0.7"/>
+                                </Grid>
+                            </ListView.Header>
+                            <ListView.ItemTemplate>
+                                <DataTemplate x:DataType="files:PlannedFileMove">
+                                    <Grid ColumnSpacing="12" Padding="8,4">
+                                        <Grid.ColumnDefinitions>
+                                            <ColumnDefinition Width="150"/>
+                                            <ColumnDefinition Width="220"/>
+                                            <ColumnDefinition Width="*"/>
+                                            <ColumnDefinition Width="100"/>
+                                        </Grid.ColumnDefinitions>
+                                        <Border Grid.Column="0" Background="{ThemeResource LayerFillColorDefaultBrush}" CornerRadius="4" Padding="6,2" HorizontalAlignment="Left">
+                                            <TextBlock Text="{x:Bind RelativeDestinationFolder}" FontWeight="SemiBold" FontSize="12"/>
+                                        </Border>
+                                        <TextBlock Grid.Column="1" Text="{x:Bind FileName}" VerticalAlignment="Center" TextTrimming="CharacterEllipsis"/>
+                                        <TextBlock Grid.Column="2" Text="{x:Bind DestinationPath}" VerticalAlignment="Center" Opacity="0.7" FontSize="11" TextTrimming="CharacterEllipsis"/>
+                                        <TextBlock Grid.Column="3" Text="{x:Bind FormattedSize}" VerticalAlignment="Center" Opacity="0.8"/>
+                                    </Grid>
+                                </DataTemplate>
+                            </ListView.ItemTemplate>
+                        </ListView>
+                    </Border>
+                </Grid>
+            </TabViewItem>
+        </TabView>
+    </Grid>
+</Page>

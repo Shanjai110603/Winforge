@@ -1,0 +1,10 @@
+{
+  "profiles": {
+    "WinForge.App (Package)": {
+      "commandName": "MsixPackage"
+    },
+    "WinForge.App (Unpackaged)": {
+      "commandName": "Project"
+    }
+  }
+}

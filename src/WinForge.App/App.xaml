@@ -1,0 +1,27 @@
+<Application
+    x:Class="WinForge.App.App"
+    xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+    xmlns:local="using:WinForge.App"
+    xmlns:conv="using:WinForge.App.Converters">
+    <Application.Resources>
+        <ResourceDictionary>
+            <ResourceDictionary.MergedDictionaries>
+                <XamlControlsResources xmlns="using:Microsoft.UI.Xaml.Controls" />
+            </ResourceDictionary.MergedDictionaries>
+
+            <conv:StringNotEmptyConverter x:Key="StringNotEmptyConverter" />
+            <conv:BoolToVisibilityConverter x:Key="BoolToVisibilityConverter" />
+            <conv:BoolNegationConverter x:Key="BoolNegationConverter" />
+
+            <!-- WinForge Accent and Custom Design Tokens -->
+            <SolidColorBrush x:Key="WinForgePrimaryBrush" Color="#0078D4" />
+            <SolidColorBrush x:Key="WinForgeSuccessBrush" Color="#107C41" />
+            <SolidColorBrush x:Key="WinForgeWarningBrush" Color="#D83B01" />
+            <SolidColorBrush x:Key="WinForgeDangerBrush" Color="#A80000" />
+            
+            <CornerRadius x:Key="WinForgeCardCornerRadius">8</CornerRadius>
+            <CornerRadius x:Key="WinForgeControlCornerRadius">4</CornerRadius>
+        </ResourceDictionary>
+    </Application.Resources>
+</Application>

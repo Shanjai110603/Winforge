@@ -1,0 +1,53 @@
+using Microsoft.Extensions.DependencyInjection;
+using Microsoft.UI.Xaml;
+using Microsoft.UI.Xaml.Controls;
+using Windows.Storage.Pickers;
+using WinForge.App.ViewModels;
+
+namespace WinForge.App.Views;
+
+public sealed partial class StoragePage : Page
+{
+    public StorageViewModel ViewModel { get; }
+
+    public StoragePage()
+    {
+        ViewModel = App.Services.GetRequiredService<StorageViewModel>();
+        InitializeComponent();
+    }
+
+    private async void BrowseFolder_Click(object sender, RoutedEventArgs e)
+    {
+        try
+        {
+            var folderPicker = new FolderPicker();
+            folderPicker.SuggestedStartLocation = PickerLocationId.ComputerFolder;
+            folderPicker.FileTypeFilter.Add("*");
+
+            var hwnd = WinRT.Interop.WindowNative.GetWindowHandle(App.MainWindow);
+            WinRT.Interop.InitializeWithWindow.Initialize(folderPicker, hwnd);
+
+            var storageFolder = await folderPicker.PickSingleFolderAsync();
+            if (storageFolder != null)
+            {
+                ViewModel.SelectedPath = storageFolder.Path;
+            }
+        }
+        catch { }
+    }
+
+    private void QuickPath_Click(object sender, RoutedEventArgs e)
+    {
+        if (sender is Button btn && btn.Tag is string tag)
+        {
+            ViewModel.SelectedPath = tag switch
+            {
+                "C:\\" => @"C:\",
+                "User" => Environment.GetFolderPath(Environment.SpecialFolder.UserProfile),
+                "Downloads" => Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), "Downloads"),
+                "Documents" => Environment.GetFolderPath(Environment.SpecialFolder.MyDocuments),
+                _ => @"C:\"
+            };
+        }
+    }
+}

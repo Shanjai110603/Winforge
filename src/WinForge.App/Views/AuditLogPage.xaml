@@ -1,0 +1,84 @@
+<Page
+    x:Class="WinForge.App.Views.AuditLogPage"
+    xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+    xmlns:d="http://schemas.microsoft.com/expression/blend/2008"
+    xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006"
+    xmlns:vm="using:WinForge.App.ViewModels"
+    xmlns:models="using:WinForge.Common.Models"
+    mc:Ignorable="d">
+
+    <ScrollViewer VerticalScrollBarVisibility="Auto" Padding="24,16,24,32">
+        <StackPanel Spacing="20">
+            <Grid>
+                <StackPanel Spacing="4">
+                    <TextBlock Text="System Audit Trail &amp; Undo Center" Style="{ThemeResource TitleTextBlockStyle}" FontWeight="SemiBold" />
+                    <TextBlock Text="Every system modification performed by WinForge is tracked here. Reversible actions can be rolled back with one click." Style="{ThemeResource BodyTextBlockStyle}" Opacity="0.7" />
+                </StackPanel>
+
+                <Button Content="Refresh Logs" HorizontalAlignment="Right" Click="OnRefreshClicked">
+                    <Button.KeyboardAccelerators>
+                        <KeyboardAccelerator Key="F5" />
+                    </Button.KeyboardAccelerators>
+                </Button>
+            </Grid>
+
+            <!-- Status banner if message present -->
+            <InfoBar IsOpen="{x:Bind ViewModel.StatusMessage, Mode=OneWay, Converter={StaticResource StringNotEmptyConverter}}"
+                     Message="{x:Bind ViewModel.StatusMessage, Mode=OneWay}"
+                     Severity="Informational" />
+
+            <Border Background="{ThemeResource CardBackgroundFillColorDefaultBrush}" BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}" BorderThickness="1" CornerRadius="10" Padding="16">
+                <ListView ItemsSource="{x:Bind ViewModel.AuditLogs, Mode=OneWay}" SelectionMode="None">
+                    <ListView.Header>
+                        <Grid Padding="12,8" BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}" BorderThickness="0,0,0,1">
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="60" />
+                                <ColumnDefinition Width="140" />
+                                <ColumnDefinition Width="140" />
+                                <ColumnDefinition Width="*" />
+                                <ColumnDefinition Width="100" />
+                                <ColumnDefinition Width="90" />
+                            </Grid.ColumnDefinitions>
+                            <TextBlock Text="#" FontWeight="SemiBold" Opacity="0.7" />
+                            <TextBlock Grid.Column="1" Text="Time" FontWeight="SemiBold" Opacity="0.7" />
+                            <TextBlock Grid.Column="2" Text="Module" FontWeight="SemiBold" Opacity="0.7" />
+                            <TextBlock Grid.Column="3" Text="Action / Target" FontWeight="SemiBold" Opacity="0.7" />
+                            <TextBlock Grid.Column="4" Text="Risk" FontWeight="SemiBold" Opacity="0.7" />
+                            <TextBlock Grid.Column="5" Text="Action" FontWeight="SemiBold" Opacity="0.7" HorizontalAlignment="Right" />
+                        </Grid>
+                    </ListView.Header>
+                    <ListView.ItemTemplate>
+                        <DataTemplate x:DataType="models:AuditEntry">
+                            <Grid Padding="12,10" BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}" BorderThickness="0,0,0,1">
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="60" />
+                                    <ColumnDefinition Width="140" />
+                                    <ColumnDefinition Width="140" />
+                                    <ColumnDefinition Width="*" />
+                                    <ColumnDefinition Width="100" />
+                                    <ColumnDefinition Width="90" />
+                                </Grid.ColumnDefinitions>
+
+                                <TextBlock Text="{x:Bind Id}" VerticalAlignment="Center" Opacity="0.5" />
+                                <TextBlock Grid.Column="1" Text="{x:Bind FormattedTimestamp}" VerticalAlignment="Center" FontSize="12" />
+                                <TextBlock Grid.Column="2" Text="{x:Bind ModuleId}" FontWeight="SemiBold" VerticalAlignment="Center" />
+
+                                <StackPanel Grid.Column="3" VerticalAlignment="Center" Spacing="2">
+                                    <TextBlock Text="{x:Bind ActionId}" FontWeight="Medium" />
+                                    <TextBlock Text="{x:Bind Target}" FontSize="11" Opacity="0.6" />
+                                </StackPanel>
+
+                                <Border Grid.Column="4" HorizontalAlignment="Left" VerticalAlignment="Center" CornerRadius="4" Padding="6,2" Background="{ThemeResource CardBackgroundFillColorSecondaryBrush}">
+                                    <TextBlock Text="{x:Bind RiskLevel}" FontSize="11" />
+                                </Border>
+
+                                <Button Grid.Column="5" Content="Undo" HorizontalAlignment="Right" VerticalAlignment="Center" FontSize="11" Padding="10,3" IsEnabled="{x:Bind IsUndoable}" Click="OnUndoItemClicked" />
+                            </Grid>
+                        </DataTemplate>
+                    </ListView.ItemTemplate>
+                </ListView>
+            </Border>
+        </StackPanel>
+    </ScrollViewer>
+</Page>

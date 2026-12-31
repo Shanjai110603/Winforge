@@ -1,0 +1,228 @@
+using System.IO;
+using Microsoft.Extensions.DependencyInjection;
+using Microsoft.UI.Xaml;
+using Serilog;
+using WinForge.App.Services;
+using WinForge.App.ViewModels;
+using WinForge.Core.Actions;
+using WinForge.Core.Events;
+using WinForge.Core.Modules;
+using WinForge.Core.Operations;
+using WinForge.Core.Security;
+using WinForge.Database;
+using WinForge.Database.Repositories;
+using WinForge.Settings;
+
+namespace WinForge.App;
+
+public partial class App : Application
+{
+    public static IServiceProvider Services { get; private set; } = null!;
+    public static Window MainWindow { get; private set; } = null!;
+
+    public App()
+    {
+        InitializeComponent();
+
+        // 1. Structured Logging setup
+        var localAppData = Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData);
+        var logDir = Path.Combine(localAppData, "WinForge", "logs");
+        Directory.CreateDirectory(logDir);
+
+        Log.Logger = new LoggerConfiguration()
+            .MinimumLevel.Debug()
+            .WriteTo.Debug()
+            .WriteTo.File(Path.Combine(logDir, "winforge-.log"), rollingInterval: RollingInterval.Day)
+            .CreateLogger();
+
+        Log.Information("WinForge starting up — Local-First Native Windows 11 Suite");
+
+        UnhandledException += (sender, e) =>
+        {
+            Log.Error(e.Exception, "Unhandled XAML exception caught and handled: {Message}", e.Message);
+            e.Handled = true;
+        };
+
+        AppDomain.CurrentDomain.UnhandledException += (sender, e) =>
+        {
+            if (e.ExceptionObject is Exception ex)
+            {
+                Log.Fatal(ex, "AppDomain UnhandledException: {Message}", ex.Message);
+            }
+            else
+            {
+                Log.Fatal("AppDomain UnhandledException: {Obj}", e.ExceptionObject);
+            }
+            Log.CloseAndFlush();
+        };
+
+        TaskScheduler.UnobservedTaskException += (sender, e) =>
+        {
+            Log.Fatal(e.Exception, "TaskScheduler UnobservedTaskException: {Message}", e.Exception.Message);
+            Log.CloseAndFlush();
+        };
+
+        // 2. Dependency Injection configuration
+        var services = new ServiceCollection();
+        ConfigureServices(services);
+        Services = services.BuildServiceProvider();
+    }
+
+    private static void ConfigureServices(IServiceCollection services)
+    {
+        // Core Engine & Patterns
+        services.AddSingleton<IEventBus, EventBus>();
+        services.AddSingleton<IActionEngine, ActionEngine>();
+        services.AddSingleton<IOperationQueue, OperationQueue>();
+        services.AddSingleton<IPermissionManager, PermissionManager>();
+        services.AddSingleton<IModuleRegistry, ModuleRegistry>();
+
+        // Database & Repositories
+        services.AddSingleton<IDatabaseInitializer, DatabaseInitializer>();
+        services.AddSingleton<IAuditRepository, AuditRepository>();
+        services.AddSingleton<ISettingsRepository, SettingsRepository>();
+        services.AddSingleton<IResourceHistoryRepository, ResourceHistoryRepository>();
+
+        // Settings Manager
+        services.AddSingleton<ISettingsManager, SettingsManager>();
+
+        // System Monitoring
+        services.AddSingleton<ISystemMonitoringService, SystemMonitoringService>();
+
+        // Phase 1 Engines
+        services.AddSingleton<WinForge.Core.Files.IBulkRenameEngine, WinForge.Core.Files.BulkRenameEngine>();
+        services.AddSingleton<WinForge.Core.Files.IDuplicateDetector, WinForge.Core.Files.DuplicateDetector>();
+        services.AddSingleton<WinForge.Core.Files.IFileChecksumService, WinForge.Core.Files.FileChecksumService>();
+        services.AddSingleton<WinForge.Core.Files.IFileOrganizerService, WinForge.Core.Files.FileOrganizerService>();
+        services.AddSingleton<WinForge.Core.Storage.IStorageAnalyzer, WinForge.Core.Storage.StorageAnalyzer>();
+        services.AddSingleton<WinForge.Core.Storage.IEmptyFolderFinder, WinForge.Core.Storage.EmptyFolderFinder>();
+        services.AddSingleton<WinForge.Core.Processes.IProcessManager, WinForge.Core.Processes.ProcessManager>();
+        services.AddSingleton<WinForge.Core.Maintenance.ISystemCleaner, WinForge.Core.Maintenance.SystemCleaner>();
+
+        // Phase 2 Engines
+        services.AddSingleton<WinForge.Core.IPC.IBrokerClient, WinForge.Core.IPC.BrokerClient>();
+        services.AddSingleton<WinForge.Core.Windows.IWindowManagerService, WinForge.Core.Windows.WindowManagerService>();
+        services.AddSingleton<WinForge.Core.Input.Catalog.IKeyCatalogStorage, WinForge.Core.Input.Catalog.KeyCatalogStorage>();
+        services.AddSingleton<WinForge.Core.Input.IInputHookService, WinForge.Core.Input.InputHookService>();
+
+        // Phase 3 Engines
+        services.AddSingleton<WinForge.Core.Applications.IAppManagerService, WinForge.Core.Applications.AppManagerService>();
+        services.AddSingleton<WinForge.Core.Clipboard.IClipboardStudioService, WinForge.Core.Clipboard.ClipboardStudioService>();
+        services.AddSingleton<WinForge.Core.Media.IMediaStudioService, WinForge.Core.Media.MediaStudioService>();
+        services.AddSingleton<WinForge.Core.Media.IScreenColorPickerService, WinForge.Core.Media.ScreenColorPickerService>();
+
+        // Phase 4 Engines
+        services.AddSingleton<WinForge.Core.Developer.IDeveloperService, WinForge.Core.Developer.DeveloperService>();
+        services.AddSingleton<WinForge.Core.Network.INetworkService, WinForge.Core.Network.NetworkService>();
+        services.AddSingleton<WinForge.Core.Audio.IAudioStudioService, WinForge.Core.Audio.AudioStudioService>();
+        services.AddSingleton<WinForge.Core.Privacy.IPrivacyService, WinForge.Core.Privacy.PrivacyService>();
+
+        // Phase 5 Engines
+        services.AddSingleton<WinForge.Core.Automation.IAutomationEngineService, WinForge.Core.Automation.AutomationEngineService>();
+        services.AddSingleton<WinForge.Core.Plugins.IPluginManagerService, WinForge.Core.Plugins.PluginManagerService>();
+        services.AddSingleton<WinForge.Core.Startup.IStartupManagerService, WinForge.Core.Startup.StartupManagerService>();
+        services.AddSingleton<WinForge.Core.Shell.IExplorerContextMenuManager, WinForge.Core.Shell.ExplorerContextMenuManager>();
+
+        // Advanced Suites (Device Health, Security, Logging, Virtualization)
+        services.AddSingleton<WinForge.Core.Hardware.IDeviceHealthService, WinForge.Core.Hardware.DeviceHealthService>();
+        services.AddSingleton<WinForge.Core.Security.ISecurityMonitorService, WinForge.Core.Security.SecurityMonitorService>();
+        services.AddSingleton<WinForge.Core.Logging.ISmartLogMonitorService, WinForge.Core.Logging.SmartLogMonitorService>();
+        services.AddSingleton<WinForge.Core.Virtualization.IVirtualizationService, WinForge.Core.Virtualization.VirtualizationService>();
+
+        // System Tray & Notifications (Milestone 2)
+        services.AddSingleton<ISystemTrayService, SystemTrayService>();
+        services.AddSingleton<INotificationService, NotificationService>();
+
+        // ViewModels (Singletons to preserve tab states and support CLI background execution)
+        services.AddSingleton<ShellViewModel>();
+        services.AddSingleton<DashboardViewModel>();
+        services.AddSingleton<CommandPaletteViewModel>();
+        services.AddSingleton<AuditLogViewModel>();
+        services.AddSingleton<SettingsViewModel>();
+        services.AddSingleton<FileIntelligenceViewModel>();
+        services.AddSingleton<StorageViewModel>();
+        services.AddSingleton<ProcessManagerViewModel>();
+        services.AddSingleton<SystemMaintenanceViewModel>();
+        services.AddSingleton<WindowWorkspaceViewModel>();
+        services.AddSingleton<InputStudioViewModel>();
+        services.AddSingleton<AppManagerViewModel>();
+        services.AddSingleton<ClipboardStudioViewModel>();
+        services.AddSingleton<MediaStudioViewModel>();
+        services.AddSingleton<DeveloperCenterViewModel>();
+        services.AddSingleton<NetworkCenterViewModel>();
+        services.AddSingleton<SecurityCenterViewModel>();
+        services.AddSingleton<SmartLogViewModel>();
+        services.AddSingleton<VirtualMachineViewModel>();
+        services.AddSingleton<AudioStudioViewModel>();
+        services.AddSingleton<PrivacyCenterViewModel>();
+        services.AddSingleton<AutomationStudioViewModel>();
+        services.AddSingleton<PluginCenterViewModel>();
+        services.AddSingleton<GamingCenterViewModel>();
+    }
+
+    protected override void OnLaunched(LaunchActivatedEventArgs args)
+    {
+        try
+        {
+            // Initialize database schema
+            var db = Services.GetRequiredService<IDatabaseInitializer>();
+            db.Initialize();
+            Log.Information("Local SQLite database initialized at {DbPath}", db.DatabasePath);
+
+            // Start live system metrics telemetry
+            var monitor = Services.GetRequiredService<ISystemMonitoringService>();
+            monitor.Start();
+
+            // Create MainWindow
+            var mainWin = new MainWindow();
+            MainWindow = mainWin;
+
+            // Initialize Notifications Service
+            var notifService = Services.GetRequiredService<INotificationService>();
+            notifService.Initialize();
+
+            // Initialize System Tray
+            var trayService = Services.GetRequiredService<ISystemTrayService>();
+            var shellVm = Services.GetRequiredService<ShellViewModel>();
+            var cleaner = Services.GetRequiredService<WinForge.Core.Maintenance.ISystemCleaner>();
+            var hwnd = WinRT.Interop.WindowNative.GetWindowHandle(MainWindow);
+
+            trayService.Initialize(
+                hwnd,
+                onRestoreRequested: () => mainWin.RestoreFromTray(),
+                onProfileSwitchRequested: p => shellVm.SwitchProfileCommand.Execute(p.ToString()),
+                onQuickCleanRequested: () =>
+                {
+                    _ = Task.Run(async () =>
+                    {
+                        var categories = await cleaner.ScanJunkAsync();
+                        var res = await cleaner.CleanJunkAsync(categories);
+                        notifService.ShowNotification("Quick Clean Complete", $"Safely reclaimed {res.FormattedBytesReclaimed} of temporary cache files.");
+                    });
+                },
+                onExitRequested: () => mainWin.ForceExit());
+
+            var cmdArgs = Environment.GetCommandLineArgs();
+            bool startMinimized = cmdArgs.Any(a =>
+                a.Equals("--minimized", StringComparison.OrdinalIgnoreCase) ||
+                a.Equals("--tray", StringComparison.OrdinalIgnoreCase));
+
+            if (!startMinimized)
+            {
+                MainWindow.Activate();
+                Log.Information("MainWindow successfully created and activated");
+            }
+            else
+            {
+                Log.Information("MainWindow started minimized to system tray");
+            }
+
+            mainWin.HandleCommandLineArgs(cmdArgs);
+        }
+        catch (Exception ex)
+        {
+            Log.Fatal(ex, "Fatal initialization error in WinForge");
+            throw;
+        }
+    }
+}

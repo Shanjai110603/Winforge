@@ -1,0 +1,99 @@
+<Page
+    x:Class="WinForge.App.Views.PrivacyCenterPage"
+    xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+    xmlns:d="http://schemas.microsoft.com/expression/blend/2008"
+    xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006"
+    xmlns:vm="using:WinForge.App.ViewModels"
+    xmlns:priv="using:WinForge.Core.Privacy"
+    mc:Ignorable="d">
+
+    <Grid Padding="32,24,32,32" RowSpacing="16">
+        <Grid.RowDefinitions>
+            <RowDefinition Height="Auto"/>
+            <RowDefinition Height="Auto"/>
+            <RowDefinition Height="*"/>
+        </Grid.RowDefinitions>
+
+        <!-- Header -->
+        <Grid Grid.Row="0">
+            <Grid.ColumnDefinitions>
+                <ColumnDefinition Width="*"/>
+                <ColumnDefinition Width="Auto"/>
+            </Grid.ColumnDefinitions>
+
+            <StackPanel Grid.Column="0" Spacing="4">
+                <TextBlock Text="Privacy &amp; Telemetry Watchdog" Style="{StaticResource TitleTextBlockStyle}" FontWeight="Bold"/>
+                <TextBlock Text="Local Windows telemetry auditor, advertising ID lockdown, feedback prompts disable, and transparent diagnostic controls."
+                           Style="{StaticResource BodyTextBlockStyle}" Opacity="0.7"/>
+            </StackPanel>
+
+            <Button Grid.Column="1" Style="{StaticResource AccentButtonStyle}" VerticalAlignment="Center"
+                    Command="{x:Bind ViewModel.ApplyAllRecommendedCommand}">
+                <StackPanel Orientation="Horizontal" Spacing="6">
+                    <FontIcon Glyph="&#xE72E;" FontSize="14"/>
+                    <TextBlock Text="Protect All Settings"/>
+                </StackPanel>
+            </Button>
+        </Grid>
+
+        <!-- Score / Status Banner -->
+        <Border Grid.Row="1" Background="{ThemeResource CardBackgroundFillColorDefaultBrush}"
+                BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}" BorderThickness="1"
+                CornerRadius="8" Padding="14">
+            <Grid ColumnSpacing="16">
+                <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="Auto"/>
+                    <ColumnDefinition Width="*"/>
+                    <ColumnDefinition Width="Auto"/>
+                </Grid.ColumnDefinitions>
+
+                <FontIcon Grid.Column="0" Glyph="&#xE72E;" FontSize="24" Foreground="{ThemeResource AccentTextFillColorPrimaryBrush}" VerticalAlignment="Center"/>
+
+                <StackPanel Grid.Column="1" Spacing="2" VerticalAlignment="Center">
+                    <TextBlock Text="{x:Bind ViewModel.StatusMessage, Mode=OneWay}" FontWeight="SemiBold"/>
+                    <TextBlock Text="WinForge maintains zero cloud telemetry and stores 100% of diagnostic audit logs strictly on this PC." Opacity="0.7"/>
+                </StackPanel>
+
+                <Button Grid.Column="2" Content="Re-Scan Audit" VerticalAlignment="Center"
+                        Command="{x:Bind ViewModel.RefreshSettingsCommand}"/>
+            </Grid>
+        </Border>
+
+        <!-- Privacy Settings List -->
+        <Border Grid.Row="2" Background="{ThemeResource CardBackgroundFillColorDefaultBrush}"
+                BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}" BorderThickness="1"
+                CornerRadius="8" Padding="12">
+            <ListView ItemsSource="{x:Bind ViewModel.PrivacySettings, Mode=OneWay}" SelectionMode="None">
+                <ListView.ItemTemplate>
+                    <DataTemplate x:DataType="priv:PrivacySettingItem">
+                        <Border Background="{ThemeResource LayerFillColorDefaultBrush}" CornerRadius="6"
+                                Padding="16" Margin="0,0,0,8" BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}" BorderThickness="1">
+                            <Grid ColumnSpacing="16">
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="*"/>
+                                    <ColumnDefinition Width="180"/>
+                                    <ColumnDefinition Width="Auto"/>
+                                </Grid.ColumnDefinitions>
+
+                                <StackPanel Grid.Column="0" Spacing="4" VerticalAlignment="Center">
+                                    <TextBlock Text="{x:Bind Title}" FontWeight="SemiBold"/>
+                                    <TextBlock Text="{x:Bind Description}" Opacity="0.7" TextWrapping="Wrap"/>
+                                    <TextBlock Text="{x:Bind Impact}" Opacity="0.5" FontSize="11" TextWrapping="Wrap"/>
+                                </StackPanel>
+
+                                <StackPanel Grid.Column="1" VerticalAlignment="Center" HorizontalAlignment="Center" Spacing="2">
+                                    <TextBlock Text="{x:Bind StatusBadge}" FontWeight="SemiBold" HorizontalAlignment="Center"/>
+                                    <TextBlock Text="{x:Bind CurrentState}" Opacity="0.6" FontSize="11" HorizontalAlignment="Center"/>
+                                </StackPanel>
+
+                                <Button Grid.Column="2" VerticalAlignment="Center" Click="ToggleSetting_Click"
+                                        Content="Toggle Protection"/>
+                            </Grid>
+                        </Border>
+                    </DataTemplate>
+                </ListView.ItemTemplate>
+            </ListView>
+        </Border>
+    </Grid>
+</Page>

@@ -1,0 +1,119 @@
+using System.Text.Json;
+using WinForge.Database.Repositories;
+
+namespace WinForge.Settings;
+
+public record GeneralSettings
+{
+    public bool StartWithWindows { get; init; } = false;
+    public bool MinimizeToTray { get; init; } = true;
+    public bool CloseToTray { get; init; } = true;
+    public bool EnableExplorerContextMenu { get; init; } = false;
+    public string Language { get; init; } = "en-US";
+    public bool TelemetryEnabled { get; init; } = false; // Spec §118: Strictly default OFF
+}
+
+public record AppearanceSettings
+{
+    public string Theme { get; init; } = "System"; // Light, Dark, System
+    public bool UseMicaBackdrop { get; init; } = true;
+    public bool UseAcrylicFlyouts { get; init; } = true;
+    public bool ShowSidebarIcons { get; init; } = true;
+}
+
+public record SafetySettings
+{
+    public bool ConfirmDangerousActions { get; init; } = true;
+    public bool CreateUndoSnapshotByDefault { get; init; } = true;
+    public bool PreventSystemFileModifications { get; init; } = true;
+    public int MaxAuditLogRetentionDays { get; init; } = 90;
+}
+
+public record HotkeySettings
+{
+    public string UniversalSearchHotkey { get; init; } = "Alt+Space";
+    public string QuickSnipHotkey { get; init; } = "Win+Shift+S";
+    public string ClipboardStudioHotkey { get; init; } = "Win+V";
+}
+
+public interface ISettingsManager
+{
+    GeneralSettings General { get; }
+    AppearanceSettings Appearance { get; }
+    SafetySettings Safety { get; }
+    HotkeySettings Hotkeys { get; }
+
+    void UpdateGeneral(Func<GeneralSettings, GeneralSettings> update);
+    void UpdateAppearance(Func<AppearanceSettings, AppearanceSettings> update);
+    void UpdateSafety(Func<SafetySettings, SafetySettings> update);
+    void UpdateHotkeys(Func<HotkeySettings, HotkeySettings> update);
+    void LoadAll();
+}
+
+public class SettingsManager : ISettingsManager
+{
+    private readonly ISettingsRepository _repo;
+
+    public GeneralSettings General { get; private set; } = new();
+    public AppearanceSettings Appearance { get; private set; } = new();
+    public SafetySettings Safety { get; private set; } = new();
+    public HotkeySettings Hotkeys { get; private set; } = new();
+
+    public SettingsManager(ISettingsRepository repo)
+    {
+        _repo = repo;
+        LoadAll();
+    }
+
+    public void LoadAll()
+    {
+        General = LoadSection<GeneralSettings>("General");
+        Appearance = LoadSection<AppearanceSettings>("Appearance");
+        Safety = LoadSection<SafetySettings>("Safety");
+        Hotkeys = LoadSection<HotkeySettings>("Hotkeys");
+    }
+
+    public void UpdateGeneral(Func<GeneralSettings, GeneralSettings> update)
+    {
+        General = update(General);
+        SaveSection("General", General);
+    }
+
+    public void UpdateAppearance(Func<AppearanceSettings, AppearanceSettings> update)
+    {
+        Appearance = update(Appearance);
+        SaveSection("Appearance", Appearance);
+    }
+
+    public void UpdateSafety(Func<SafetySettings, SafetySettings> update)
+    {
+        Safety = update(Safety);
+        SaveSection("Safety", Safety);
+    }
+
+    public void UpdateHotkeys(Func<HotkeySettings, HotkeySettings> update)
+    {
+        Hotkeys = update(Hotkeys);
+        SaveSection("Hotkeys", Hotkeys);
+    }
+
+    private T LoadSection<T>(string section) where T : new()
+    {
+        var json = _repo.Get($"Section_{section}");
+        if (string.IsNullOrEmpty(json)) return new T();
+        try
+        {
+            return JsonSerializer.Deserialize<T>(json) ?? new T();
+        }
+        catch
+        {
+            return new T();
+        }
+    }
+
+    private void SaveSection<T>(string section, T data)
+    {
+        var json = JsonSerializer.Serialize(data, new JsonSerializerOptions { WriteIndented = true });
+        _repo.Set($"Section_{section}", json);
+    }
+}
