@@ -43,7 +43,7 @@ public sealed partial class StoragePage : Page
 
     private void OpenLocation_Click(object sender, RoutedEventArgs e)
     {
-        if (sender is Button { Tag: string path }) Advisor.OpenLocation(path);
+        if (sender is FrameworkElement { Tag: string path }) Advisor.OpenLocation(path);
     }
 
     // A click anywhere on a row ticks it. Shift also ticks everything since the last click.
@@ -103,7 +103,7 @@ public sealed partial class StoragePage : Page
 
     private void AlwaysKeep_Click(object sender, RoutedEventArgs e)
     {
-        if (sender is Button { Tag: string path }) Advisor.AlwaysKeep(path);
+        if (sender is FrameworkElement { Tag: string path }) Advisor.AlwaysKeep(path);
     }
 
     private void StopKeeping_Click(object sender, RoutedEventArgs e)

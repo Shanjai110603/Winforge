@@ -88,7 +88,7 @@ function Show-Row([string]$name) {
     }
     Write-Host "Screen $screen, page $($page.Current.ClassName) $($page.Current.BoundingRectangle)"
     $seen | ForEach-Object { Write-Host $_ }
-    Save-Screen "95 row not found"
+    Write-Screen "95 row not found"
     throw "The row '$name' could not be brought on the screen"
 }
 # A real click on the name of a row, not on its tick box
@@ -101,6 +101,15 @@ function Click-Row([string]$name, [switch]$Shift) {
     Start-Sleep -Milliseconds 200
     if ($Shift) { [Native.Input]::keybd_event(0x10, 0x2A, 2, [UIntPtr]::Zero) }
     Start-Sleep -Milliseconds 300
+}
+# The screen as text in the log, for reading where the picture files cannot be downloaded
+function Write-Screen([string]$name) {
+    Save-Screen $name
+    $picture = [System.Drawing.Image]::FromFile((Join-Path (Resolve-Path $Screenshots) "$name.png"))
+    $memory = New-Object System.IO.MemoryStream
+    $picture.Save($memory, [System.Drawing.Imaging.ImageFormat]::Jpeg)
+    $picture.Dispose()
+    Write-Host "PICTURE $name $([Convert]::ToBase64String($memory.ToArray()))"
 }
 function Save-Screen([string]$name) {
     $bounds = [System.Windows.Forms.Screen]::PrimaryScreen.Bounds
@@ -163,7 +172,7 @@ try {
         Save-Screen "96 one row"
         if ($null -eq (Find-Named "Delete selected (1,*" ([System.Windows.Automation.ControlType]::Text))) { $problems += "A click on a row did not select it" }
         Click-Row "file2 (1).bin" -Shift
-        Save-Screen "97 rows with shift"
+        Write-Screen "97 rows with shift"
         if ($null -eq (Find-Named "Delete selected (3,*" ([System.Windows.Automation.ControlType]::Text))) { $problems += "Shift did not select the rows between" }
         $delete = Find-Named "Delete selected (*" ([System.Windows.Automation.ControlType]::Button)
         if ($null -eq $delete) { $problems += "No button to delete the selection" }
