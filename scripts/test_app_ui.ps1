@@ -69,11 +69,27 @@ function Press([string]$pattern) {
     if (-not (Wait-For { $b = Find-Named $pattern ([System.Windows.Automation.ControlType]::Button); $null -ne $b -and $b.Current.IsEnabled } 20)) { throw "No usable button '$pattern'" }
     (Find-Named $pattern ([System.Windows.Automation.ControlType]::Button)).GetCurrentPattern([System.Windows.Automation.InvokePattern]::Pattern).Invoke()
 }
+# Scrolls until the tick box of a row is on the screen, and returns where it is
+function Show-Row([string]$name) {
+    $type = [System.Windows.Automation.ControlType]::CheckBox
+    $screen = [System.Windows.Forms.Screen]::PrimaryScreen.WorkingArea
+    $pattern = [System.Windows.Automation.ScrollPattern]::Pattern
+    # The page itself, and not the list in it, is the tallest thing that scrolls
+    $page = $window.FindAll($descendants, (New-Object System.Windows.Automation.PropertyCondition($uia::IsScrollPatternAvailableProperty, $true))) |
+        Where-Object { $_.GetCurrentPattern($pattern).Current.VerticallyScrollable } | Sort-Object { $_.Current.BoundingRectangle.Height } -Descending | Select-Object -First 1
+    foreach ($percent in @(-1) + (0..25 | ForEach-Object { $_ * 4 })) {
+        if ($percent -ge 0) { if ($null -eq $page) { break }; $page.GetCurrentPattern($pattern).SetScrollPercent(-1, $percent); Start-Sleep -Milliseconds 300 }
+        $box = Find-Named $name $type
+        if ($null -eq $box) { continue }
+        $r = $box.Current.BoundingRectangle
+        if (-not $r.IsEmpty -and -not [double]::IsInfinity($r.Top) -and $r.Height -gt 10 -and $r.Top -gt ($screen.Top + 120) -and $r.Bottom -lt ($screen.Bottom - 20)) { return $r }
+    }
+    Save-Screen "95 row not found"
+    throw "The row '$name' could not be brought on the screen"
+}
 # A real click on the name of a row, not on its tick box
 function Click-Row([string]$name, [switch]$Shift) {
-    $box = Find-Named $name ([System.Windows.Automation.ControlType]::CheckBox)
-    $box.SetFocus(); Start-Sleep -Milliseconds 500
-    $r = $box.Current.BoundingRectangle
+    $r = Show-Row $name
     $null = [Native.Input]::SetCursorPos([int]($r.Left + 200), [int]($r.Top + $r.Height / 2))
     Start-Sleep -Milliseconds 200
     if ($Shift) { [Native.Input]::keybd_event(0x10, 0x2A, 0, [UIntPtr]::Zero) }
@@ -182,6 +198,7 @@ try {
     if ($app.HasExited) { throw "WinForge closed by itself" }
 }
 finally {
+    $problems | ForEach-Object { Write-Host "PROBLEM SO FAR: $_" }
     Remove-Item $work -Recurse -Force -ErrorAction SilentlyContinue
     if (-not $app.HasExited) { Stop-Process -Id $app.Id -Force; $app.WaitForExit() }
     Start-Sleep 1
