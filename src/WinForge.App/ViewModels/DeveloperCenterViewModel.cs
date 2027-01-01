@@ -43,74 +43,80 @@ public partial class DeveloperCenterViewModel : ObservableObject
     [ObservableProperty]
     private int _brokenPathCount;
 
+    // The service puts an error in the output
+    private string Describe(string success) =>
+        OutputText.StartsWith("[Format Error", StringComparison.Ordinal) || OutputText.StartsWith("[Encoding Error", StringComparison.Ordinal)
+            ? "The input could not be read. The output says why."
+            : success;
+
     [RelayCommand]
     public void FormatJson()
     {
         OutputText = _devService.FormatText(InputText, DevFormatMode.JsonPrettify);
-        StatusMessage = "JSON formatted with 2-space indentation.";
+        StatusMessage = Describe("JSON formatted with 2-space indentation.");
     }
 
     [RelayCommand]
     public void MinifyJson()
     {
         OutputText = _devService.FormatText(InputText, DevFormatMode.JsonMinify);
-        StatusMessage = "JSON minified to single line.";
+        StatusMessage = Describe("JSON minified to single line.");
     }
 
     [RelayCommand]
     public void FormatXml()
     {
         OutputText = _devService.FormatText(InputText, DevFormatMode.XmlPrettify);
-        StatusMessage = "XML formatted with standard indentation.";
+        StatusMessage = Describe("XML formatted with standard indentation.");
     }
 
     [RelayCommand]
     public void MinifyXml()
     {
         OutputText = _devService.FormatText(InputText, DevFormatMode.XmlMinify);
-        StatusMessage = "XML minified.";
+        StatusMessage = Describe("XML minified.");
     }
 
     [RelayCommand]
     public void Base64Encode()
     {
         OutputText = _devService.EncodeDecode(InputText, DevEncodingMode.Base64Encode);
-        StatusMessage = "Encoded UTF-8 string to Base64.";
+        StatusMessage = Describe("Encoded UTF-8 string to Base64.");
     }
 
     [RelayCommand]
     public void Base64Decode()
     {
         OutputText = _devService.EncodeDecode(InputText, DevEncodingMode.Base64Decode);
-        StatusMessage = "Decoded Base64 string.";
+        StatusMessage = Describe("Decoded Base64 string.");
     }
 
     [RelayCommand]
     public void UrlEncode()
     {
         OutputText = _devService.EncodeDecode(InputText, DevEncodingMode.UrlEncode);
-        StatusMessage = "URL percent-encoded.";
+        StatusMessage = Describe("URL percent-encoded.");
     }
 
     [RelayCommand]
     public void UrlDecode()
     {
         OutputText = _devService.EncodeDecode(InputText, DevEncodingMode.UrlDecode);
-        StatusMessage = "URL percent-decoded.";
+        StatusMessage = Describe("URL percent-decoded.");
     }
 
     [RelayCommand]
     public void HexEncode()
     {
         OutputText = _devService.EncodeDecode(InputText, DevEncodingMode.HexEncode);
-        StatusMessage = "Converted bytes to Hex string.";
+        StatusMessage = Describe("Converted bytes to Hex string.");
     }
 
     [RelayCommand]
     public void HexDecode()
     {
         OutputText = _devService.EncodeDecode(InputText, DevEncodingMode.HexDecode);
-        StatusMessage = "Decoded Hex string to text.";
+        StatusMessage = Describe("Decoded Hex string to text.");
     }
 
     [RelayCommand]
@@ -133,7 +139,7 @@ public partial class DeveloperCenterViewModel : ObservableObject
                             HashType.Sha1 => System.Security.Cryptography.SHA1.HashData(stream),
                             HashType.Sha256 => System.Security.Cryptography.SHA256.HashData(stream),
                             HashType.Sha512 => System.Security.Cryptography.SHA512.HashData(stream),
-                            _ => System.Security.Cryptography.SHA256.HashData(stream)
+                            _ => HashWithXxHash(stream)
                         };
                         return Convert.ToHexString(hash).ToLowerInvariant();
                     });
@@ -151,6 +157,13 @@ public partial class DeveloperCenterViewModel : ObservableObject
             OutputText = _devService.ComputeHash(InputText, hashType);
             StatusMessage = $"Calculated {algorithm.ToUpperInvariant()} hash digest.";
         }
+    }
+
+    private static byte[] HashWithXxHash(System.IO.Stream stream)
+    {
+        var hash = new System.IO.Hashing.XxHash64();
+        hash.Append(stream);
+        return hash.GetCurrentHash();
     }
 
     public void ComputeHash(string algorithm) => _ = ComputeHashAsync(algorithm);

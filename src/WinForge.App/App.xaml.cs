@@ -4,6 +4,7 @@ using Microsoft.UI.Xaml;
 using Serilog;
 using WinForge.App.Services;
 using WinForge.App.ViewModels;
+using WinForge.Common;
 using WinForge.Core.Actions;
 using WinForge.Core.Events;
 using WinForge.Core.Modules;
@@ -22,6 +23,17 @@ public partial class App : Application
 
     public App()
     {
+        // A second copy would mean two tray icons, and every key rule applied twice. Explorer's menu
+        // starts WinForge for each click, so hand what it asks for to the copy that is running.
+        var first = Microsoft.Windows.AppLifecycle.AppInstance.FindOrRegisterForKey("WinForge");
+        if (!first.IsCurrent)
+        {
+            var request = Microsoft.Windows.AppLifecycle.AppInstance.GetCurrent().GetActivatedEventArgs();
+            Task.Run(async () => await first.RedirectActivationToAsync(request)).Wait(TimeSpan.FromSeconds(10));
+            Environment.Exit(0);
+        }
+        first.Activated += OnSecondCopyStarted;
+
         InitializeComponent();
 
         // 1. Structured Logging setup
@@ -66,6 +78,23 @@ public partial class App : Application
         var services = new ServiceCollection();
         ConfigureServices(services);
         Services = services.BuildServiceProvider();
+    }
+
+    private static void OnSecondCopyStarted(object? sender, Microsoft.Windows.AppLifecycle.AppActivationArguments request)
+    {
+        if (MainWindow is not MainWindow window) return; // Still starting, and about to show itself
+        var commandLine = (request.Data as global::Windows.ApplicationModel.Activation.ILaunchActivatedEventArgs)?.Arguments ?? string.Empty;
+        var arguments = CommandLine.Split(commandLine);
+
+        // Windows may or may not put the program itself first
+        if (arguments.Length == 0 || !arguments[0].EndsWith(".exe", StringComparison.OrdinalIgnoreCase)) arguments = arguments.Prepend("WinForge.App.exe").ToArray();
+
+        // This arrives on a background thread
+        window.DispatcherQueue.TryEnqueue(() =>
+        {
+            window.RestoreFromTray();
+            window.HandleCommandLineArgs(arguments);
+        });
     }
 
     private static void ConfigureServices(IServiceCollection services)
@@ -114,6 +143,7 @@ public partial class App : Application
         // Phase 2 Engines
         services.AddSingleton<WinForge.Core.IPC.IBrokerClient, WinForge.Core.IPC.BrokerClient>();
         services.AddSingleton<WinForge.Core.Windows.IWindowManagerService, WinForge.Core.Windows.WindowManagerService>();
+        services.AddSingleton<WinForge.Core.Windows.IWorkspaceStore>(_ => new WinForge.Core.Windows.WorkspaceStore());
         services.AddSingleton<WinForge.Core.Input.Catalog.IKeyCatalogStorage, WinForge.Core.Input.Catalog.KeyCatalogStorage>();
         services.AddSingleton<WinForge.Core.Input.IInputHookService>(p => new WinForge.Core.Input.InputHookService(
             p.GetRequiredService<WinForge.Core.Input.Catalog.IKeyCatalogStorage>(),
@@ -276,7 +306,8 @@ public partial class App : Application
             var cmdArgs = Environment.GetCommandLineArgs();
             bool startMinimized = cmdArgs.Any(a =>
                 a.Equals("--minimized", StringComparison.OrdinalIgnoreCase) ||
-                a.Equals("--tray", StringComparison.OrdinalIgnoreCase));
+                a.Equals("--tray", StringComparison.OrdinalIgnoreCase) ||
+                a.Equals("--startup-delayed", StringComparison.OrdinalIgnoreCase)); // Written by earlier versions
 
             if (!startMinimized)
             {

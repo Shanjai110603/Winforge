@@ -117,17 +117,18 @@ public partial class NetworkCenterViewModel : ObservableObject
         if (!string.IsNullOrEmpty(pwd))
         {
             profile.RevealedPassword = pwd;
-            StatusMessage = $"✓ Password for '{profile.ProfileName}': {pwd}";
+            StatusMessage = $"✓ Password for '{profile.ProfileName}' is shown in the list.";
             // Refresh collection to trigger UI bindings
             var idx = WifiProfiles.IndexOf(profile);
             if (idx >= 0)
             {
-                WifiProfiles[idx] = profile;
+                WifiProfiles.RemoveAt(idx); // Putting the same object back in place would not redraw it
+                WifiProfiles.Insert(idx, profile);
             }
         }
         else
         {
-            StatusMessage = $"Could not reveal password for '{profile.ProfileName}' (Elevation may be required).";
+            StatusMessage = $"Could not reveal password for '{profile.ProfileName}' (Windows may show it to administrators only).";
         }
     }
 

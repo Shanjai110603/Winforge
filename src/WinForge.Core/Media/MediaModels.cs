@@ -13,5 +13,5 @@ public class CapturedImageItem
     public string? ExtractedOcrText { get; set; }
 
     public string FormattedDimensions => $"{Width} × {Height} px";
-    public string FormattedTime => CapturedAt.ToString("HH:mm:ss");
+    public string FormattedTime => CapturedAt.ToLocalTime().ToString("yyyy-MM-dd HH:mm");
 }

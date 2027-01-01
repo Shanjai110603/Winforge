@@ -12,9 +12,12 @@ public partial class WindowWorkspaceViewModel : ObservableObject
 {
     private readonly IWindowManagerService _windowManager;
     private readonly IAuditRepository _auditRepository;
+    private readonly IWorkspaceStore _workspaces;
 
-    public WindowWorkspaceViewModel(IWindowManagerService windowManager, IAuditRepository auditRepository)
+    public WindowWorkspaceViewModel(IWindowManagerService windowManager, IAuditRepository auditRepository, IWorkspaceStore workspaces)
     {
+        _workspaces = workspaces;
+        foreach (var saved in workspaces.Load()) SavedWorkspaces.Add(saved);
         _windowManager = windowManager;
         _auditRepository = auditRepository;
 
@@ -132,6 +135,7 @@ public partial class WindowWorkspaceViewModel : ObservableObject
         {
             var snap = await _windowManager.CaptureCurrentWorkspaceAsync(NewWorkspaceName);
             SavedWorkspaces.Add(snap);
+            _workspaces.Save(SavedWorkspaces.ToList());
             NewWorkspaceName = string.Empty;
 
             StatusMessage = $"Captured '{snap.Name}' with {snap.WindowCount} window positions.";
@@ -167,7 +171,7 @@ public partial class WindowWorkspaceViewModel : ObservableObject
         try
         {
             var result = await _windowManager.RestoreWorkspaceAsync(snapshot);
-            StatusMessage = result.Message;
+            var message = result.Message;
 
             await _auditRepository.InsertAsync(new AuditEntry
             {
@@ -176,10 +180,11 @@ public partial class WindowWorkspaceViewModel : ObservableObject
                 Target = snapshot.Name,
                 DetailsJson = $"{{\"restored\": {result.AffectedCount}}}",
                 RiskLevel = ActionRisk.Review,
-                Status = "Success"
+                Status = result.Success ? "Success" : "Failed"
             });
 
             RefreshWindows();
+            StatusMessage = message;
         }
         catch (Exception ex)
         {
@@ -188,6 +193,21 @@ public partial class WindowWorkspaceViewModel : ObservableObject
         finally
         {
             IsBusy = false;
+        }
+    }
+
+    [RelayCommand]
+    public void DeleteWorkspace(WorkspaceSnapshot snapshot)
+    {
+        if (snapshot == null || !SavedWorkspaces.Remove(snapshot)) return;
+        try
+        {
+            _workspaces.Save(SavedWorkspaces.ToList());
+            StatusMessage = $"Removed the layout '{snapshot.Name}'.";
+        }
+        catch (Exception ex) when (ex is System.IO.IOException or UnauthorizedAccessException)
+        {
+            StatusMessage = $"The change could not be saved: {ex.Message}";
         }
     }
 }

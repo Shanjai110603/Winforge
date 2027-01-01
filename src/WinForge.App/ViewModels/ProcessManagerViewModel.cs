@@ -13,10 +13,12 @@ public partial class ProcessManagerViewModel : ObservableObject
 {
     private readonly IProcessManager _processManager;
     private readonly IAuditRepository _auditRepository;
+    private readonly WinForge.App.Services.IConfirmationService _confirmation;
     private List<ProcessInfoItem> _allProcesses = new();
 
-    public ProcessManagerViewModel(IProcessManager processManager, IAuditRepository auditRepository)
+    public ProcessManagerViewModel(IProcessManager processManager, IAuditRepository auditRepository, WinForge.App.Services.IConfirmationService confirmation)
     {
+        _confirmation = confirmation;
         _processManager = processManager;
         _auditRepository = auditRepository;
     }
@@ -107,6 +109,13 @@ public partial class ProcessManagerViewModel : ObservableObject
         if (SelectedProcess == null) return;
 
         var proc = SelectedProcess;
+        if (!await _confirmation.ConfirmAsync(new ActionPreview
+            {
+                Title = $"End {proc.Name}?",
+                Explanation = "It and the programs it started close at once. Work that is not saved is lost.",
+                Risk = ActionRisk.Dangerous
+            }, "End")) return;
+
         StatusMessage = $"Terminating process {proc.Name} (PID {proc.Id})...";
 
         var result = await _processManager.TerminateProcessAsync(proc.Id);
@@ -119,7 +128,7 @@ public partial class ProcessManagerViewModel : ObservableObject
                 ModuleId = "process_manager",
                 ActionId = "terminate_process",
                 Target = $"{proc.Name} (PID {proc.Id})",
-                DetailsJson = $"{{\"pid\": {proc.Id}, \"name\": \"{proc.Name}\"}}",
+                DetailsJson = System.Text.Json.JsonSerializer.Serialize(new { pid = proc.Id, name = proc.Name }),
                 RiskLevel = ActionRisk.Dangerous,
                 IsUndoable = false,
                 Status = "Success"

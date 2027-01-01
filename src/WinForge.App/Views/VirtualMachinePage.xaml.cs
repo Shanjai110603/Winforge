@@ -16,6 +16,11 @@ public sealed partial class VirtualMachinePage : Page
         InitializeComponent();
     }
 
+    private async void OnVmActionClicked(object sender, RoutedEventArgs e)
+    {
+        if (sender is Button { DataContext: HyperVvmItem vm, Tag: string action }) await ViewModel.ControlHyperVvmAsync((vm.Name, action));
+    }
+
     private async void OnStartDistroClicked(object sender, RoutedEventArgs e)
     {
         if (sender is Button b && b.DataContext is WslDistroItem item)

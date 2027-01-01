@@ -40,12 +40,12 @@ public class StartupManagerService : IStartupManagerService
                 exePath = Environment.ProcessPath ?? "WinForge.App.exe";
             }
 
-            var command = delayed ? $"\"{exePath}\" --startup-delayed" : $"\"{exePath}\"";
+            var command = delayed ? $"\"{exePath}\" --minimized" : $"\"{exePath}\"";
 
             using var key = Registry.CurrentUser.CreateSubKey(RunSubKey);
             key.SetValue(AppValueName, command, RegistryValueKind.String);
 
-            return ActionResult.Ok("WinForge registered for Windows startup" + (delayed ? " with delayed launch." : "."));
+            return ActionResult.Ok("WinForge registered for Windows startup" + (delayed ? " in the background." : "."));
         }
         catch (Exception ex)
         {

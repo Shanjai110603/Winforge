@@ -21,7 +21,7 @@ public class WslDistroItem
     public bool IsDefault { get; init; }
 
     public bool IsRunning => State.Equals("Running", StringComparison.OrdinalIgnoreCase);
-    public string StatusBadge => IsRunning ? "🟢 Running" : "⚪ Stopped";
+    public string StatusBadge => IsRunning ? "🟢 Running" : $"⚪ {State}";
 }
 
 public class HyperVvmItem
@@ -29,13 +29,10 @@ public class HyperVvmItem
     public string Id { get; init; } = string.Empty;
     public string Name { get; init; } = string.Empty;
     public string State { get; init; } = "Off";
-    public int CpuUsagePercent { get; init; }
-    public long MemoryAssignedMb { get; init; }
-    public string Uptime { get; init; } = "00:00:00";
-    public string Status { get; init; } = "Operating normally";
+    public string Uptime { get; init; } = string.Empty;
 
     public bool IsRunning => State.Equals("Running", StringComparison.OrdinalIgnoreCase);
-    public string StateBadge => IsRunning ? "🟢 Running" : "⚪ Off";
+    public string StateBadge => IsRunning ? "🟢 Running" : $"⚪ {State}";
 }
 
 public class VirtualizationEnvironmentStatus
@@ -43,13 +40,21 @@ public class VirtualizationEnvironmentStatus
     public bool IsWindowsSandboxEnabled { get; init; }
     public bool IsWslInstalled { get; init; }
     public bool IsHyperVEnabled { get; init; }
-    public bool IsHardwareVirtualizationEnabled { get; init; } = true;
+    /// <summary>Null if Windows does not say.</summary>
+    public bool? IsHardwareVirtualizationEnabled { get; init; }
 
-    public string SummaryText => (IsWindowsSandboxEnabled, IsWslInstalled, IsHyperVEnabled) switch
+    public string SummaryText
     {
-        (true, true, true) => "🟢 Full Virtualization Suite Ready (Sandbox, WSL, Hyper-V active)",
-        (true, _, _) => "🟢 Windows Sandbox is ready to use",
-        (_, true, _) => "🟢 WSL Linux Subsystem is ready to use",
-        _ => "ℹ️ Sandbox / Hyper-V features available for activation"
-    };
+        get
+        {
+            var ready = new List<string>();
+            if (IsWindowsSandboxEnabled) ready.Add("Windows Sandbox");
+            if (IsWslInstalled) ready.Add("Linux (WSL)");
+            if (IsHyperVEnabled) ready.Add("Hyper-V");
+            if (ready.Count > 0) return $"Available: {string.Join(", ", ready)}.";
+            return IsHardwareVirtualizationEnabled == false
+                ? "Nothing is available. Virtualization is turned off in the BIOS of this PC."
+                : "Nothing is available. Sandbox and Hyper-V can be turned on in Windows Features. They need Windows Pro.";
+        }
+    }
 }

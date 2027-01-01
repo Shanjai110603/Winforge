@@ -108,13 +108,13 @@ public partial class CommandPaletteViewModel : ObservableObject
         AddNavigationCommand("Dashboard", "Telemetry Dashboard", "Live CPU, RAM, GPU, battery, and storage metrics", "\uE80F");
         AddNavigationCommand("Storage", "Storage Analyzer Studio", "Disk capacity, largest space-hogging files, and developer junk", "\uEDA2");
         AddNavigationCommand("Files", "File Intelligence Studio", "Regex bulk rename, partial/full SHA-256 duplicate finder", "\uE8B7");
-        AddNavigationCommand("Apps", "Applications & Deep Uninstall", "Installed Win32 & UWP software, residual registry cleaner", "\uE71D");
+        AddNavigationCommand("Apps", "Applications & Deep Uninstall", "Installed programs, and what they leave behind", "\uE71D");
         AddNavigationCommand("Performance", "Process & RAM Manager", "Real-time process monitor, working set RAM trimming, kill tree", "\uE9D9");
         AddNavigationCommand("System", "System Maintenance & Fix My PC", "DISM Component Store, SFC integrity, temporary files cleanup", "\uE90F");
         AddNavigationCommand("Input", "Input Studio", "Low-level keyboard and mouse button remapping, chord layers", "\uE961");
         AddNavigationCommand("Windows", "Window Manager & Workspaces", "Multi-zone snap layouts, Always-on-Top pinning, workspaces", "\uE737");
         AddNavigationCommand("Clipboard", "Clipboard Studio", "History of copied text, kept in memory only", "\uF0E3");
-        AddNavigationCommand("Media", "Media Studio & Screen Tools", "Area screen capture, local OCR text extraction, lossless compression", "\uE722");
+        AddNavigationCommand("Media", "Media Studio & Screen Tools", "Screenshots, blacking out private parts, color picker", "\uE722");
         AddNavigationCommand("Developer", "Developer Center", "Zero-latency JSON/XML formatting, JWT inspector, Base64 converter", "\uE7BE");
         AddNavigationCommand("Network", "Network Diagnostics & Tools", "1-Click Internet Doctor, apps using the internet, DNS presets, Wi-Fi keys", "\uE88B");
         AddNavigationCommand("Security", "Security Health & Shield Monitor", "Antivirus, Firewall, BitLocker audit, and unsigned process detector", "\uE72E");
@@ -212,7 +212,7 @@ public partial class CommandPaletteViewModel : ObservableObject
         {
             Id = "cmd:network:doctor",
             Title = "Run 1-Click Internet Doctor & Repair",
-            Subtitle = "Flushes DNS, deletes ARP cache, renews DHCP IP, and verifies connection",
+            Subtitle = "Clears the DNS cache, asks for a new address and tests the connection",
             Category = "Network",
             IconGlyph = "\uE90F",
             Risk = ActionRisk.Safe,

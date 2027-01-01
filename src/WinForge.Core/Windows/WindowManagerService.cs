@@ -77,6 +77,15 @@ public class WindowManagerService : IWindowManagerService
     [DllImport("user32.dll")]
     private static extern int GetWindowLong(IntPtr hWnd, int nIndex);
 
+    [DllImport("dwmapi.dll")]
+    private static extern int DwmGetWindowAttribute(IntPtr window, int attribute, out int value, int size);
+
+    [DllImport("user32.dll")]
+    private static extern bool IsZoomed(IntPtr window);
+
+    private const int DWMWA_CLOAKED = 14;
+    private const int SW_MAXIMIZE = 3;
+
     private static readonly IntPtr HWND_TOPMOST = new(-1);
     private static readonly IntPtr HWND_NOTOPMOST = new(-2);
     private const uint SWP_SHOWWINDOW = 0x0040;
@@ -204,7 +213,10 @@ public class WindowManagerService : IWindowManagerService
             var title = sb.ToString();
 
             // Skip common shell / background system windows
-            if (title == "Program Manager" || title == "Windows Input Experience" || title == "Settings") return true;
+            if (title == "Program Manager" || title == "Windows Input Experience") return true;
+
+            // Store apps keep hidden windows that Windows itself calls visible.
+            if (DwmGetWindowAttribute(hWnd, DWMWA_CLOAKED, out var cloaked, sizeof(int)) == 0 && cloaked != 0) return true;
 
             GetWindowThreadProcessId(hWnd, out uint pid);
             string procName = string.Empty;
@@ -230,6 +242,7 @@ public class WindowManagerService : IWindowManagerService
                 ProcessName = procName,
                 Title = title,
                 Bounds = new RectBounds(rect.Left, rect.Top, width, height),
+                IsMaximized = IsZoomed(hWnd),
                 IsAlwaysOnTop = isTopMost
             });
 
@@ -336,12 +349,15 @@ public class WindowManagerService : IWindowManagerService
                 {
                     claimedHandles.Add(match.Handle);
                     ShowWindow(match.Handle, SW_RESTORE);
-                    SetWindowPos(match.Handle, IntPtr.Zero, saved.Bounds.X, saved.Bounds.Y, saved.Bounds.Width, saved.Bounds.Height, SWP_SHOWWINDOW);
+                    if (!SetWindowPos(match.Handle, IntPtr.Zero, saved.Bounds.X, saved.Bounds.Y, saved.Bounds.Width, saved.Bounds.Height, SWP_SHOWWINDOW)) continue; // Programs of an administrator refuse
+                    if (saved.IsMaximized) ShowWindow(match.Handle, SW_MAXIMIZE); // On the screen it was just moved to
                     restored++;
                 }
             }
 
-            return ActionResult.Ok($"Restored layout for {restored} application window(s).", affectedCount: restored);
+            return restored == 0 && snapshot.Windows.Count > 0
+                ? ActionResult.Fail("None of these programs is open. Start them first, then restore the layout.")
+                : ActionResult.Ok($"Put {restored} of {snapshot.Windows.Count} windows back. Programs that are not open stay closed.", affectedCount: restored);
         });
     }
 }

@@ -90,7 +90,23 @@ public class ProcessManager : IProcessManager
         return await Task.Run(() =>
         {
             var result = new List<ProcessInfoItem>();
-            var now = DateTime.UtcNow;
+
+            // Processor use is a difference between two looks. The first time there is nothing to compare with.
+            bool isFirstLook;
+            lock (_lock) isFirstLook = _cpuSnapshotCache.Count == 0;
+            if (isFirstLook)
+            {
+                foreach (var process in Process.GetProcesses())
+                {
+                    using (process)
+                    {
+                        try { lock (_lock) _cpuSnapshotCache[process.Id] = (process.TotalProcessorTime, DateTime.UtcNow); }
+                        catch (Exception ex) when (ex is System.ComponentModel.Win32Exception or InvalidOperationException or NotSupportedException) { }
+                    }
+                }
+                cancellationToken.WaitHandle.WaitOne(500);
+            }
+
             int processorCount = Environment.ProcessorCount;
 
             var runningProcesses = Process.GetProcesses();
@@ -109,6 +125,7 @@ public class ProcessManager : IProcessManager
                     try
                     {
                         var totalCpu = proc.TotalProcessorTime;
+                        var now = DateTime.UtcNow;
                         lock (_lock)
                         {
                             if (_cpuSnapshotCache.TryGetValue(pid, out var prev))

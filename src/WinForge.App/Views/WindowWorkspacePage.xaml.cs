@@ -36,6 +36,8 @@ public sealed partial class WindowWorkspacePage : Page
     private void SnapZone2_Click(object sender, RoutedEventArgs e) => SnapToZoneIndex(sender, 1);
     private void SnapZone3_Click(object sender, RoutedEventArgs e) => SnapToZoneIndex(sender, 2);
 
+    private void SnapZone4_Click(object sender, RoutedEventArgs e) => SnapToZoneIndex(sender, 3);
+
     private void SnapToZoneIndex(object sender, int zoneIndex)
     {
         if (sender is FrameworkElement elem && elem.DataContext is CapturedWindowItem item)
@@ -46,7 +48,16 @@ public sealed partial class WindowWorkspacePage : Page
                 var zone = layout.Zones[zoneIndex];
                 ViewModel.SnapToZoneCommand.Execute(Tuple.Create(item, zone));
             }
+            else
+            {
+                ViewModel.StatusMessage = $"The chosen layout has no zone {zoneIndex + 1}.";
+            }
         }
+    }
+
+    private void DeleteSnapshot_Click(object sender, RoutedEventArgs e)
+    {
+        if (sender is FrameworkElement { DataContext: WorkspaceSnapshot snapshot }) ViewModel.DeleteWorkspaceCommand.Execute(snapshot);
     }
 
     private void RestoreSnapshot_Click(object sender, RoutedEventArgs e)

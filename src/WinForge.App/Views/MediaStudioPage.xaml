@@ -17,8 +17,8 @@
 
         <!-- Header -->
         <StackPanel Grid.Row="0" Margin="0,0,0,20">
-            <TextBlock Text="Media &amp; Color Intelligence Studio" Style="{StaticResource TitleTextBlockStyle}" FontWeight="Bold"/>
-            <TextBlock Text="High-speed screen capture, privacy blackout redaction, and global screen color eyedropper."
+            <TextBlock Text="Media Studio" Style="{StaticResource TitleTextBlockStyle}" FontWeight="Bold"/>
+            <TextBlock Text="Take screenshots, black out private parts of them, and pick colors from the screen."
                        Style="{StaticResource BodyTextBlockStyle}" Opacity="0.7" Margin="0,4,0,0"/>
         </StackPanel>
 
@@ -59,11 +59,10 @@
                             </Button>
 
                             <Button Grid.Column="2"
-                                    IsEnabled="{x:Bind ViewModel.HasSelectedCapture, Mode=OneWay}"
-                                    Command="{x:Bind ViewModel.RedactCenterCommand}">
+                                    Command="{x:Bind ViewModel.OpenCapturesFolderCommand}">
                                 <StackPanel Orientation="Horizontal" Spacing="6">
-                                    <FontIcon Glyph="&#xE790;" FontSize="14"/>
-                                    <TextBlock Text="Redact Sensitive Area"/>
+                                    <FontIcon Glyph="&#xE838;" FontSize="14"/>
+                                    <TextBlock Text="Open Folder"/>
                                 </StackPanel>
                             </Button>
                         </Grid>
@@ -73,6 +72,25 @@
                     <Border Grid.Row="1" Background="{ThemeResource CardBackgroundFillColorDefaultBrush}"
                             BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}" BorderThickness="1"
                             CornerRadius="8" Padding="12">
+                        <Grid ColumnSpacing="12">
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="2*"/>
+                                <ColumnDefinition Width="3*"/>
+                            </Grid.ColumnDefinitions>
+
+                            <!-- The picture, and the area being chosen on it -->
+                            <Grid Grid.Column="1" HorizontalAlignment="Center" VerticalAlignment="Top">
+                                <Image x:Name="Preview" Stretch="Uniform" AutomationProperties.Name="Chosen picture"/>
+                                <Canvas x:Name="Selection" Background="Transparent"
+                                        PointerPressed="Selection_PointerPressed" PointerMoved="Selection_PointerMoved"
+                                        PointerReleased="Selection_PointerReleased" PointerCaptureLost="Selection_PointerCaptureLost">
+                                    <Rectangle x:Name="SelectionBox" Visibility="Collapsed" Fill="#99000000"
+                                               Stroke="{ThemeResource SystemAccentColor}" StrokeThickness="2"/>
+                                </Canvas>
+                                <Button x:Name="HideArea" Content="Black out this area" Click="HideArea_Click" Visibility="Collapsed"
+                                        Style="{StaticResource AccentButtonStyle}" HorizontalAlignment="Center" VerticalAlignment="Bottom" Margin="0,0,0,12"/>
+                            </Grid>
+
                         <ListView ItemsSource="{x:Bind ViewModel.RecentCaptures, Mode=OneWay}"
                                   SelectedItem="{x:Bind ViewModel.SelectedCapture, Mode=TwoWay}"
                                   SelectionMode="Single">
@@ -103,6 +121,7 @@
                                 </DataTemplate>
                             </ListView.ItemTemplate>
                         </ListView>
+                        </Grid>
                     </Border>
                 </Grid>
             </TabViewItem>
@@ -131,14 +150,14 @@
 
                             <StackPanel Grid.Column="0" Spacing="4">
                                 <TextBlock Text="Global Screen Eyedropper" FontWeight="Bold" Style="{StaticResource SubtitleTextBlockStyle}"/>
-                                <TextBlock Text="Position your cursor over any pixel on your desktop, apps, or videos, then click 'Sample Color'." Opacity="0.7"/>
+                                <TextBlock Text="Click the button, then point at any color on the screen. It is read after three seconds." Opacity="0.7"/>
                             </StackPanel>
 
                             <Button Grid.Column="1" Style="{StaticResource AccentButtonStyle}" VerticalAlignment="Center"
                                     Command="{x:Bind ViewModel.PickColorAtCursorCommand}">
                                 <StackPanel Orientation="Horizontal" Spacing="8">
                                     <FontIcon Glyph="&#xE790;" FontSize="16"/>
-                                    <TextBlock Text="Sample Color at Cursor"/>
+                                    <TextBlock Text="{x:Bind ViewModel.PickColorText, Mode=OneWay}"/>
                                 </StackPanel>
                             </Button>
                         </Grid>

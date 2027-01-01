@@ -77,8 +77,9 @@ public class NetworkAdapterDetails
 public class SavedWifiProfile
 {
     public string ProfileName { get; init; } = string.Empty;
-    public string Authentication { get; init; } = "WPA2-Personal";
-    public bool HasKey { get; init; } = true;
+    public string Authentication { get; init; } = "Unknown";
+    public bool HasKey { get; init; }
+    public string KeyText => HasKey ? "Password saved" : "No password saved";
     public string? RevealedPassword { get; set; }
 }
 

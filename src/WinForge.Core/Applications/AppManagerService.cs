@@ -305,6 +305,11 @@ public class AppManagerService : IAppManagerService
             try
             {
                 var (fileName, arguments) = ParseUninstallCommand(uninstallCmd);
+                if (Path.GetFileNameWithoutExtension(fileName).Equals("msiexec", StringComparison.OrdinalIgnoreCase))
+                {
+                    // Many programs register "change" (/I) here, which opens their setup instead of removing them.
+                    arguments = System.Text.RegularExpressions.Regex.Replace(arguments, @"^/I\s*(?=\{)", "/X", System.Text.RegularExpressions.RegexOptions.IgnoreCase);
+                }
 
                 var psi = new ProcessStartInfo
                 {

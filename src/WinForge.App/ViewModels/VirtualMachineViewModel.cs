@@ -11,8 +11,11 @@ public partial class VirtualMachineViewModel : ObservableObject
 {
     private readonly IVirtualizationService _vmService;
 
-    public VirtualMachineViewModel(IVirtualizationService vmService)
+    private readonly WinForge.App.Services.IConfirmationService _confirmation;
+
+    public VirtualMachineViewModel(IVirtualizationService vmService, WinForge.App.Services.IConfirmationService confirmation)
     {
+        _confirmation = confirmation;
         _vmService = vmService;
         _ = RefreshAllAsync();
     }
@@ -92,8 +95,8 @@ public partial class VirtualMachineViewModel : ObservableObject
         if (string.IsNullOrEmpty(distroName)) return;
         StatusMessage = $"Starting {distroName}...";
         var res = await _vmService.StartWslDistroAsync(distroName);
-        StatusMessage = res.Message;
         await RefreshAllAsync();
+        StatusMessage = res.Message;
     }
 
     [RelayCommand]
@@ -102,8 +105,8 @@ public partial class VirtualMachineViewModel : ObservableObject
         if (string.IsNullOrEmpty(distroName)) return;
         StatusMessage = $"Terminating {distroName}...";
         var res = await _vmService.TerminateWslDistroAsync(distroName);
-        StatusMessage = res.Message;
         await RefreshAllAsync();
+        StatusMessage = res.Message;
     }
 
     [RelayCommand]
@@ -111,16 +114,23 @@ public partial class VirtualMachineViewModel : ObservableObject
     {
         StatusMessage = "Shutting down WSL subsystem...";
         var res = await _vmService.ShutdownAllWslAsync();
-        StatusMessage = res.Message;
         await RefreshAllAsync();
+        StatusMessage = res.Message;
     }
 
     [RelayCommand]
     public async Task ControlHyperVvmAsync((string VmName, string Action) args)
     {
+        if (args.Action == "stop" && !await _confirmation.ConfirmAsync(new WinForge.Common.Models.ActionPreview
+            {
+                Title = $"Shut down {args.VmName}?",
+                Explanation = "Work that is not saved inside the virtual machine may be lost.",
+                Risk = WinForge.Common.Enums.ActionRisk.Review
+            }, "Shut down")) return;
+
         StatusMessage = $"{args.Action} VM {args.VmName}...";
         var res = await _vmService.SetHyperVvmStateAsync(args.VmName, args.Action);
-        StatusMessage = res.Message;
         await RefreshAllAsync();
+        StatusMessage = res.Message;
     }
 }

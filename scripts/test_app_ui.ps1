@@ -86,6 +86,18 @@ try {
         Write-Host ("{0}: {1} texts" -f $page.Key, (Get-Names $window).Count)
     }
 
+    # A second copy must hand over its request and close. Explorer's menu works this way.
+    $name = [System.IO.Path]::GetFileNameWithoutExtension($Exe)
+    $second = Start-Process $Exe -ArgumentList '--dir', ('"{0}"' -f $env:windir) -PassThru
+    if (-not (Wait-For { $second.HasExited } 30)) { $problems += "A second copy kept running"; Stop-Process -Id $second.Id -Force }
+    if (@(Get-Process $name -ErrorAction SilentlyContinue).Count -ne 1) { $problems += "More than one copy is running" }
+    $box = New-Object System.Windows.Automation.PropertyCondition($uia::ControlTypeProperty, [System.Windows.Automation.ControlType]::Edit)
+    $handed = Wait-For { @($window.FindAll($descendants, $box) | Where-Object { try { $_.GetCurrentPattern([System.Windows.Automation.ValuePattern]::Pattern).Current.Value -eq $env:windir } catch { $false } }).Count -gt 0 } 20
+    if (-not $handed) { $problems += "The folder from the second copy was not opened" }
+    Save-Screen "98 second copy"
+    [System.Windows.Forms.SendKeys]::SendWait("% ")
+    if (Wait-For { Test-SearchOpen } 10) { Start-Sleep -Milliseconds 400; [System.Windows.Forms.SendKeys]::SendWait("WinForge Settings"); Start-Sleep -Milliseconds 400; [System.Windows.Forms.SendKeys]::SendWait("{ENTER}"); Start-Sleep 2 }
+
     # Now on the settings page
     $save = $window.FindFirst($descendants, (New-Object System.Windows.Automation.AndCondition(
         (New-Object System.Windows.Automation.PropertyCondition($uia::NameProperty, "Save Preferences")),

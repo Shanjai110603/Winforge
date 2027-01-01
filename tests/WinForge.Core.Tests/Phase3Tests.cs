@@ -166,7 +166,7 @@ public class MediaStudioModelsTests
         };
 
         Assert.Equal("1920 × 1080 px", item.FormattedDimensions);
-        Assert.Equal("14:30:00", item.FormattedTime);
+        Assert.Equal(item.CapturedAt.ToLocalTime().ToString("yyyy-MM-dd HH:mm"), item.FormattedTime);
     }
 }
 

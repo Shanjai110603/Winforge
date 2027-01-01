@@ -278,13 +278,13 @@
                                                 <TextBlock Text="{x:Bind Authentication}" Opacity="0.6" Style="{StaticResource CaptionTextBlockStyle}"/>
                                             </StackPanel>
 
-                                            <TextBlock Grid.Column="1" Text="Saved Security Key" Opacity="0.7" VerticalAlignment="Center"/>
+                                            <TextBlock Grid.Column="1" Text="{x:Bind KeyText}" Opacity="0.7" VerticalAlignment="Center"/>
 
                                             <TextBlock Grid.Column="2" Text="{x:Bind RevealedPassword, Mode=OneWay}"
                                                        FontWeight="Bold" Foreground="{ThemeResource SystemAccentColor}"
                                                        VerticalAlignment="Center"/>
 
-                                            <Button Grid.Column="3" Content="Reveal Password"
+                                            <Button Grid.Column="3" Content="Reveal Password" IsEnabled="{x:Bind HasKey}"
                                                     Click="OnRevealPasswordClicked"/>
                                         </Grid>
                                     </Border>

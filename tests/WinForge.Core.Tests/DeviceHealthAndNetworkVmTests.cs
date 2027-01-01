@@ -133,8 +133,10 @@ public class DeviceHealthAndNetworkVmTests
             IsHyperVEnabled = false
         };
 
-        Assert.Contains("Full Virtualization Suite Ready", ready.SummaryText);
-        Assert.Contains("Windows Sandbox is ready to use", sandboxOnly.SummaryText);
+        Assert.Equal("Available: Windows Sandbox, Linux (WSL), Hyper-V.", ready.SummaryText);
+        Assert.Equal("Available: Windows Sandbox.", sandboxOnly.SummaryText);
+        Assert.Contains("BIOS", new VirtualizationEnvironmentStatus { IsHardwareVirtualizationEnabled = false }.SummaryText);
+        Assert.DoesNotContain("BIOS", new VirtualizationEnvironmentStatus().SummaryText); // Windows did not say
     }
 
     [Fact]
