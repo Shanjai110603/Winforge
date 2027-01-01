@@ -305,7 +305,7 @@ public sealed partial class MainWindow : Window
                     if (storageVm != null && Directory.Exists(targetPath))
                     {
                         storageVm.SelectedPath = targetPath;
-                        _ = storageVm.AnalyzeAsync();
+                        _ = storageVm.AnalyzeCommand.ExecuteAsync(null);
                     }
                     return;
                 }
