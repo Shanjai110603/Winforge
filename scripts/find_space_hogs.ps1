@@ -185,7 +185,7 @@ else { Write-Host "Nothing above 100 MB." }
 Write-Host "=== BIGGEST FOLDERS ===" -ForegroundColor Green
 $scanner.Folders | Sort-Object Size -Descending | Select-Object -First $Top |
     Select-Object @{ n = "Size"; e = { Format-Size $_.Size } }, @{ n = "Hidden"; e = { if ($_.Hidden) { "yes" } } }, Path |
-    Format-Table -AutoSize -Wrap | Out-Host
+    Format-Table -AutoSize -Wrap | Out-String | Write-Host
 
 Write-Host "=== LARGE FILES NOT USED FOR $UnusedDays DAYS ===" -ForegroundColor Green
 $cutoff = (Get-Date).ToUniversalTime().AddDays(-$UnusedDays)
@@ -198,7 +198,7 @@ if ($old.Count) {
     $old | Select-Object -First $Top |
         Select-Object @{ n = "Size"; e = { Format-Size $_.Size } }, @{ n = "Last used"; e = { $_.LastUsed.ToString("yyyy-MM-dd") } },
             @{ n = "Hidden"; e = { if ($_.Hidden) { "yes" } } }, Path |
-        Format-Table -AutoSize -Wrap | Out-Host
+        Format-Table -AutoSize -Wrap | Out-String | Write-Host
     Write-Host "$($old.Count) files, $(Format-Size (($old | Measure-Object Size -Sum).Sum)) in total."
 }
 else { Write-Host "None found." }
