@@ -44,6 +44,31 @@ jobs:
           WINFORGE_FULL_SCAN: 1
         run: dotnet test tests/WinForge.Core.Tests/WinForge.Core.Tests.csproj --nologo --filter "FullyQualifiedName~FullDriveScan|FullyQualifiedName~RealTools" --logger "console;verbosity=detailed"
 
+  installer:
+    runs-on: windows-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: 8.0.x
+      - uses: microsoft/setup-msbuild@v2
+      - name: Build installer
+        shell: powershell
+        run: |
+          if (-not (Test-Path "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe")) { choco install innosetup -y --no-progress }
+          .\scripts\build_installer.ps1
+      - name: Install, use and remove it
+        timeout-minutes: 12
+        shell: powershell
+        run: .\scripts\test_installer.ps1 (Get-ChildItem dist -Filter WinForge-Setup-*.exe | Select-Object -First 1).FullName
+      - uses: actions/upload-artifact@v4
+        with:
+          name: WinForge-Setup
+          path: dist/WinForge-Setup-*.exe
+          if-no-files-found: error
+          retention-days: 30
+
   windows:
     runs-on: windows-latest
     timeout-minutes: 30
