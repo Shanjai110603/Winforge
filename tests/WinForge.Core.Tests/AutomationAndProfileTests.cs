@@ -27,6 +27,15 @@ internal class FakePowerMode : IPowerModeController
 public class ProfileServiceTests
 {
     [Theory]
+    [InlineData(@"D:\Steam\steamapps\common\Portal 2\portal2.exe", true)]
+    [InlineData(@"C:\Program Files\Epic Games\Fortnite\Fortnite.exe", true)]
+    [InlineData(@"C:\Program Files (x86)\Epic Games\Launcher\Portal\EpicGamesLauncher.exe", false)]
+    [InlineData(@"C:\Steam\steamapps\common\Game\UnityCrashHandler64.exe", false)]
+    [InlineData(@"C:\Program Files\Google\Chrome\Application\chrome.exe", false)]
+    [InlineData(null, false)]
+    public void Games_AreToldFromOtherPrograms(string? path, bool isGame) => Assert.Equal(isGame, WinForge.Core.Profiles.GameDetector.IsGame(path));
+
+    [Theory]
     [InlineData(ProfileType.Battery, PowerMode.PowerSaver)]
     [InlineData(ProfileType.Gaming, PowerMode.HighPerformance)]
     [InlineData(ProfileType.Developer, PowerMode.Balanced)]

@@ -18,8 +18,8 @@
                 </Grid.ColumnDefinitions>
 
                 <StackPanel Spacing="4">
-                    <TextBlock Text="Gaming Center &amp; Low-Latency Tuning" Style="{ThemeResource TitleTextBlockStyle}" FontWeight="SemiBold" />
-                    <TextBlock Text="Hardware-accelerated scheduling, game detection, low-latency audio, and background memory priority." Style="{ThemeResource BodyTextBlockStyle}" Opacity="0.7" />
+                    <TextBlock Text="Gaming Center" Style="{ThemeResource TitleTextBlockStyle}" FontWeight="SemiBold" />
+                    <TextBlock Text="Shows the Windows settings that matter for games. Boost switches to best performance and gives running games a higher priority." Style="{ThemeResource BodyTextBlockStyle}" Opacity="0.7" />
                 </StackPanel>
 
                 <Button Grid.Column="1"
@@ -49,8 +49,8 @@
                             <TextBlock Text="Windows Game Mode" FontWeight="Medium" Opacity="0.75" />
                             <FontIcon Glyph="&#xE7FC;" HorizontalAlignment="Right" FontSize="14" Opacity="0.6" />
                         </Grid>
-                        <TextBlock Text="ACTIVE" FontSize="22" FontWeight="SemiBold" Foreground="{ThemeResource SystemFillColorSuccessBrush}" />
-                        <TextBlock Text="Windows 11 prioritizes CPU and GPU resources to active full-screen games." FontSize="11" Opacity="0.6" TextWrapping="Wrap" />
+                        <TextBlock Text="{x:Bind vm:GamingCenterViewModel.OnOff(ViewModel.IsGameModeEnabled), Mode=OneWay}" FontSize="22" FontWeight="SemiBold" />
+                        <TextBlock Text="Gives a running game more of the processor and graphics card." FontSize="11" Opacity="0.6" TextWrapping="Wrap" />
                     </StackPanel>
                 </Border>
 
@@ -61,8 +61,8 @@
                             <TextBlock Text="Hardware GPU Scheduling" FontWeight="Medium" Opacity="0.75" />
                             <FontIcon Glyph="&#xE950;" HorizontalAlignment="Right" FontSize="14" Opacity="0.6" />
                         </Grid>
-                        <TextBlock Text="HARDWARE 3D" FontSize="22" FontWeight="SemiBold" />
-                        <TextBlock Text="DirectX GPU scheduler reduces latency and offloads frame queue generation." FontSize="11" Opacity="0.6" TextWrapping="Wrap" />
+                        <TextBlock Text="{x:Bind vm:GamingCenterViewModel.OnOff(ViewModel.IsHagsEnabled), Mode=OneWay}" FontSize="22" FontWeight="SemiBold" />
+                        <TextBlock Text="Lets the graphics card manage its own memory. Change it in Windows Settings, Display, Graphics." FontSize="11" Opacity="0.6" TextWrapping="Wrap" />
                     </StackPanel>
                 </Border>
 
@@ -70,11 +70,11 @@
                 <Border Grid.Column="2" Background="{ThemeResource CardBackgroundFillColorDefaultBrush}" BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}" BorderThickness="1" CornerRadius="10" Padding="16">
                     <StackPanel Spacing="10">
                         <Grid>
-                            <TextBlock Text="Low-Latency Audio &amp; Net" FontWeight="Medium" Opacity="0.75" />
-                            <FontIcon Glyph="&#xE88B;" HorizontalAlignment="Right" FontSize="14" Opacity="0.6" />
+                            <TextBlock Text="Power mode" FontWeight="Medium" Opacity="0.75" />
+                            <FontIcon Glyph="&#xE945;" HorizontalAlignment="Right" FontSize="14" Opacity="0.6" />
                         </Grid>
-                        <TextBlock Text="OPTIMAL" FontSize="22" FontWeight="SemiBold" Foreground="{ThemeResource AccentAAFillColorDefaultBrush}" />
-                        <TextBlock Text="High-resolution multimedia timer active. Windows background telemetry throttled." FontSize="11" Opacity="0.6" TextWrapping="Wrap" />
+                        <TextBlock Text="{x:Bind ViewModel.PowerModeText, Mode=OneWay}" FontSize="22" FontWeight="SemiBold" />
+                        <TextBlock Text="Boost sets this to best performance. Choose another profile at the top to go back." FontSize="11" Opacity="0.6" TextWrapping="Wrap" />
                     </StackPanel>
                 </Border>
             </Grid>
@@ -85,7 +85,7 @@
                     <Grid>
                         <StackPanel Orientation="Horizontal" Spacing="8">
                             <FontIcon Glyph="&#xE71E;" FontSize="18" Foreground="{ThemeResource AccentAAFillColorDefaultBrush}" />
-                            <TextBlock Text="Detected Game Launchers &amp; Platforms" FontWeight="SemiBold" FontSize="15" />
+                            <TextBlock Text="Game Launchers" FontWeight="SemiBold" FontSize="15" />
                         </StackPanel>
                         <Button HorizontalAlignment="Right" Padding="8,4" CornerRadius="6" Command="{x:Bind ViewModel.RefreshHardwareAndGameStatusCommand}">
                             <StackPanel Orientation="Horizontal" Spacing="6">
@@ -113,7 +113,7 @@
                                     </StackPanel>
 
                                     <Border Grid.Column="2" Padding="8,3" CornerRadius="4" VerticalAlignment="Center">
-                                        <TextBlock Text="Installed &amp; Ready" FontSize="11" FontWeight="SemiBold" Foreground="{ThemeResource SystemFillColorSuccessBrush}" />
+                                        <TextBlock Text="Installed" FontSize="11" FontWeight="SemiBold" Foreground="{ThemeResource SystemFillColorSuccessBrush}" />
                                     </Border>
                                 </Grid>
                             </DataTemplate>
@@ -127,7 +127,7 @@
                 <StackPanel Spacing="14">
                     <StackPanel Orientation="Horizontal" Spacing="8">
                         <FontIcon Glyph="&#xE7FC;" FontSize="18" Foreground="{ThemeResource AccentAAFillColorDefaultBrush}" />
-                        <TextBlock Text="Running Games &amp; High-Performance Runtimes" FontWeight="SemiBold" FontSize="15" />
+                        <TextBlock Text="Running Games" FontWeight="SemiBold" FontSize="15" />
                     </StackPanel>
 
                     <ListView ItemsSource="{x:Bind ViewModel.ActiveGames, Mode=OneWay}" SelectionMode="None">
@@ -145,11 +145,7 @@
                                         <TextBlock Text="{x:Bind ProcessName}" FontSize="11" Opacity="0.6" />
                                     </StackPanel>
 
-                                    <TextBlock Grid.Column="1" Text="{x:Bind RamMb}" Margin="16,0" FontSize="12" Opacity="0.75" VerticalAlignment="Center" />
-
-                                    <Border Grid.Column="2" Background="{ThemeResource AccentAAFillColorDefaultBrush}" Padding="8,3" CornerRadius="4" VerticalAlignment="Center">
-                                        <TextBlock Text="High Priority" FontSize="10" FontWeight="SemiBold" Foreground="White" />
-                                    </Border>
+                                    <TextBlock Grid.Column="1" Text="{x:Bind FormattedRam}" Margin="16,0" FontSize="12" Opacity="0.75" VerticalAlignment="Center" />
                                 </Grid>
                             </DataTemplate>
                         </ListView.ItemTemplate>

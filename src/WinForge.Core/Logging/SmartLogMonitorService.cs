@@ -24,14 +24,17 @@ public class SmartLogMonitorService : ISmartLogMonitorService
         return await Task.Run(() =>
         {
             var items = new List<SmartLogItem>();
+            var allRead = true;
 
             // 1. Query Application Crash Logs
             if (categoryFilter is null or SmartLogCategory.AppCrash)
             {
-                QueryLog("Application", "*[System[(Level=1 or Level=2) and TimeCreated[timediff(@SystemTime) <= 604800000]]]", record =>
+                allRead &= QueryLog("Application", "*[System[(Level=1 or Level=2) and TimeCreated[timediff(@SystemTime) <= 604800000]]]", record =>
                 {
                     var id = record.Id;
-                    var appName = record.ProviderName ?? "Application";
+                    // Windows logs crashes (1000) and hangs (1002) under its own name. The program is the first value.
+                    var program = id is 1000 or 1002 && record.Properties.Count > 0 ? record.Properties[0].Value as string : null;
+                    var appName = !string.IsNullOrWhiteSpace(program) ? program : record.ProviderName ?? "Application";
                     string desc = record.FormatDescription() ?? "An application encountered an unhandled exception.";
 
                     string plainSummary;
@@ -76,7 +79,7 @@ public class SmartLogMonitorService : ISmartLogMonitorService
             // 2. Query System & Hardware Warnings (BSOD, Kernel-Power, Disk)
             if (categoryFilter is null or SmartLogCategory.SystemHardware)
             {
-                QueryLog("System", "*[System[(Level=1 or Level=2) and TimeCreated[timediff(@SystemTime) <= 604800000]]]", record =>
+                allRead &= QueryLog("System", "*[System[(Level=1 or Level=2) and TimeCreated[timediff(@SystemTime) <= 604800000]]]", record =>
                 {
                     var id = record.Id;
                     var provider = record.ProviderName ?? "System";
@@ -142,7 +145,8 @@ public class SmartLogMonitorService : ISmartLogMonitorService
                 }, items, maxCount / 2);
             }
 
-            // Fallback placeholder item if system has 0 crash events in 7 days
+            // Silence is good news only if the logs could be read.
+            if (items.Count == 0 && !allRead) throw new InvalidOperationException("Windows did not let WinForge read its event logs.");
             if (items.Count == 0)
             {
                 items.Add(new SmartLogItem
@@ -198,7 +202,7 @@ public class SmartLogMonitorService : ISmartLogMonitorService
         }, ct);
     }
 
-    private static void QueryLog(string logName, string queryStr, Func<EventRecord, SmartLogItem> mapper, List<SmartLogItem> target, int limit)
+    private static bool QueryLog(string logName, string queryStr, Func<EventRecord, SmartLogItem> mapper, List<SmartLogItem> target, int limit)
     {
         try
         {
@@ -220,6 +224,10 @@ public class SmartLogMonitorService : ISmartLogMonitorService
                 }
             }
         }
-        catch { }
+        catch (Exception ex) when (ex is EventLogException or UnauthorizedAccessException)
+        {
+            return false;
+        }
+        return true;
     }
 }

@@ -6,7 +6,7 @@ using CommunityToolkit.Mvvm.Input;
 using Microsoft.Win32;
 using WinForge.Common.Enums;
 using WinForge.Common.Models;
-using WinForge.Core.Actions;
+using WinForge.Core.Profiles;
 using WinForge.Database.Repositories;
 
 namespace WinForge.App.ViewModels;
@@ -25,11 +25,13 @@ public record RunningGameItem
     public string ProcessName { get; init; } = string.Empty;
     public string WindowTitle { get; init; } = string.Empty;
     public double RamMb { get; init; }
+    public string FormattedRam => $"{RamMb:N0} MB";
 }
 
 public partial class GamingCenterViewModel : ObservableObject
 {
-    private readonly IActionEngine _actionEngine;
+    private readonly WinForge.Core.Profiles.IProfileService _profiles;
+    private readonly WinForge.Core.Profiles.IPowerModeController _power;
     private readonly IAuditRepository _auditRepository;
 
     [ObservableProperty]
@@ -39,13 +41,12 @@ public partial class GamingCenterViewModel : ObservableObject
     private bool _isHagsEnabled;
 
     [ObservableProperty]
-    private bool _isNetworkOptimized;
+    private string _powerModeText = "Unknown";
+
+    public static string OnOff(bool isOn) => isOn ? "On" : "Off";
 
     [ObservableProperty]
-    private string _activePowerPlan = "Balanced (Windows Default)";
-
-    [ObservableProperty]
-    private string _statusMessage = "Gaming hardware and optimizations initialized.";
+    private string _statusMessage = string.Empty;
 
     [ObservableProperty]
     private bool _isBusy;
@@ -53,9 +54,10 @@ public partial class GamingCenterViewModel : ObservableObject
     public ObservableCollection<GameLauncherItem> DetectedLaunchers { get; } = new();
     public ObservableCollection<RunningGameItem> ActiveGames { get; } = new();
 
-    public GamingCenterViewModel(IActionEngine actionEngine, IAuditRepository auditRepository)
+    public GamingCenterViewModel(WinForge.Core.Profiles.IProfileService profiles, WinForge.Core.Profiles.IPowerModeController power, IAuditRepository auditRepository)
     {
-        _actionEngine = actionEngine;
+        _profiles = profiles;
+        _power = power;
         _auditRepository = auditRepository;
 
         RefreshHardwareAndGameStatus();
@@ -69,7 +71,7 @@ public partial class GamingCenterViewModel : ObservableObject
         {
             using var key = Registry.CurrentUser.OpenSubKey(@"Software\Microsoft\GameBar");
             var val = key?.GetValue("AutoGameModeEnabled");
-            IsGameModeEnabled = val != null && Convert.ToInt32(val) == 1;
+            IsGameModeEnabled = val == null || Convert.ToInt32(val) != 0; // Windows has it on unless it was turned off
         }
         catch
         {
@@ -87,6 +89,14 @@ public partial class GamingCenterViewModel : ObservableObject
         {
             IsHagsEnabled = false;
         }
+
+        PowerModeText = _power.GetMode() switch
+        {
+            PowerMode.HighPerformance => "Best performance",
+            PowerMode.PowerSaver => "Power saving",
+            PowerMode.Balanced => "Balanced",
+            _ => "Unknown"
+        };
 
         // 3. Scan Installed Game Launchers
         DetectedLaunchers.Clear();
@@ -128,7 +138,7 @@ public partial class GamingCenterViewModel : ObservableObject
         {
             Name = "Xbox PC App",
             Path = xboxPath,
-            IsInstalled = File.Exists(xboxPath) || Directory.Exists(Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles), "WindowsApps")),
+            IsInstalled = File.Exists(xboxPath),
             IconGlyph = "\uE7FC"
         });
 
@@ -142,76 +152,56 @@ public partial class GamingCenterViewModel : ObservableObject
             IconGlyph = "\uE7BE"
         });
 
-        // 4. Scan for running game processes
-        ActiveGames.Clear();
-        var knownGameSignatures = new HashSet<string>(StringComparer.OrdinalIgnoreCase)
-        {
-            "steam", "epicgameslauncher", "riotclientservices", "valorant", "leagueclient", "cs2",
-            "dota2", "fortniteclient-win64-shipping", "gta5", "minecraft", "overwatch", "genshinimpact",
-            "cyberpunk2077", "eldenring", "starfield", "destiny2", "apexlegends", "rocketleague"
-        };
+        foreach (var missing in DetectedLaunchers.Where(l => !l.IsInstalled).ToList()) DetectedLaunchers.Remove(missing);
 
-        try
+        // 4. Running games
+        ActiveGames.Clear();
+        foreach (var process in Process.GetProcesses())
         {
-            foreach (var proc in Process.GetProcesses())
+            using (process)
             {
                 try
                 {
-                    if (knownGameSignatures.Contains(proc.ProcessName) ||
-                        (!string.IsNullOrWhiteSpace(proc.MainWindowTitle) && proc.WorkingSet64 > 500 * 1024 * 1024 && !proc.ProcessName.StartsWith("WinForge", StringComparison.OrdinalIgnoreCase)))
+                    if (process.SessionId == 0 || !GameDetector.IsGame(process.MainModule?.FileName)) continue;
+                    ActiveGames.Add(new RunningGameItem
                     {
-                        ActiveGames.Add(new RunningGameItem
-                        {
-                            ProcessId = proc.Id,
-                            ProcessName = proc.ProcessName,
-                            WindowTitle = string.IsNullOrWhiteSpace(proc.MainWindowTitle) ? proc.ProcessName : proc.MainWindowTitle,
-                            RamMb = Math.Round((double)proc.WorkingSet64 / (1024 * 1024), 1)
-                        });
-                    }
+                        ProcessId = process.Id,
+                        ProcessName = process.ProcessName,
+                        WindowTitle = string.IsNullOrWhiteSpace(process.MainWindowTitle) ? process.ProcessName : process.MainWindowTitle,
+                        RamMb = Math.Round(process.WorkingSet64 / (1024.0 * 1024), 1)
+                    });
                 }
-                catch { }
+                catch (Exception ex) when (ex is System.ComponentModel.Win32Exception or InvalidOperationException) { } // Protected, or just closed
             }
         }
-        catch { }
 
-        StatusMessage = $"Hardware telemetry verified. {DetectedLaunchers.Count(l => l.IsInstalled)} launchers and {ActiveGames.Count} game instances detected.";
+        StatusMessage = $"{DetectedLaunchers.Count} game launchers installed. {ActiveGames.Count} games running.";
     }
 
     [RelayCommand]
     public async Task BoostGamingPerformanceAsync()
     {
         IsBusy = true;
-        StatusMessage = "Applying real-time gaming optimization profile...";
-
         try
         {
-            await Task.Run(() =>
+            RefreshHardwareAndGameStatus();
+            var games = ActiveGames.ToList();
+            var (profile, raised) = await Task.Run(() =>
             {
-                // 1. Trim non-essential working sets to free RAM for games
-                foreach (var p in Process.GetProcesses())
+                var result = _profiles.Activate(ProfileType.Gaming);
+                var count = 0;
+                foreach (var game in games)
                 {
                     try
                     {
-                        if (p.ProcessName.StartsWith("WinForge") || p.Id == Process.GetCurrentProcess().Id) continue;
-                        if (p.MainWindowHandle == IntPtr.Zero && p.WorkingSet64 > 100 * 1024 * 1024)
-                        {
-                            // Reduce background process working set
-                            EmptyWorkingSet(p.Handle);
-                        }
+                        // Not "High": that can take time away from sound and the mouse.
+                        using var process = Process.GetProcessById(game.ProcessId);
+                        process.PriorityClass = ProcessPriorityClass.AboveNormal;
+                        count++;
                     }
-                    catch { }
+                    catch (Exception ex) when (ex is System.ComponentModel.Win32Exception or InvalidOperationException or ArgumentException) { }
                 }
-
-                // 2. Elevate active games priority
-                foreach (var game in ActiveGames)
-                {
-                    try
-                    {
-                        using var gp = Process.GetProcessById(game.ProcessId);
-                        gp.PriorityClass = ProcessPriorityClass.High;
-                    }
-                    catch { }
-                }
+                return (result, count);
             });
 
             _auditRepository.Insert(new AuditEntry
@@ -219,25 +209,20 @@ public partial class GamingCenterViewModel : ObservableObject
                 Timestamp = DateTime.UtcNow,
                 ModuleId = "GamingCenter",
                 ActionId = "Game_Performance_Boost",
-                Target = $"{ActiveGames.Count} Games / System",
+                Target = $"{raised} games",
                 RiskLevel = ActionRisk.Safe,
                 IsUndoable = false,
-                Status = "Success"
+                Status = profile.Success ? "Success" : "Failed"
             });
 
-            StatusMessage = "Gaming Boost Applied: Background RAM trimmed, game priorities elevated.";
             RefreshHardwareAndGameStatus();
-        }
-        catch (Exception ex)
-        {
-            StatusMessage = $"Boost warning: {ex.Message}";
+            StatusMessage = profile.Message + (games.Count == 0
+                ? " No game is running."
+                : $" {raised} of {games.Count} running games got a higher priority until they close.");
         }
         finally
         {
             IsBusy = false;
         }
     }
-
-    [System.Runtime.InteropServices.DllImport("psapi.dll")]
-    private static extern int EmptyWorkingSet(IntPtr hwProc);
 }

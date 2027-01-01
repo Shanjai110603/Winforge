@@ -66,3 +66,14 @@ jobs:
       - name: Build app
         if: always()
         run: msbuild src/WinForge.App/WinForge.App.csproj -restore -p:Configuration=Release -p:Platform=x64 -p:RuntimeIdentifier=win-x64 -v:minimal
+      - name: Use the app
+        timeout-minutes: 8
+        shell: powershell
+        run: .\scripts\test_app_ui.ps1 -Exe (Get-ChildItem src\WinForge.App\bin\x64\Release -Recurse -Filter WinForge.App.exe | Select-Object -First 1).FullName -Screenshots pages
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: pages
+          path: pages
+          if-no-files-found: ignore
+          retention-days: 3
