@@ -9,6 +9,10 @@ namespace WinForge.Core.Clipboard;
 public interface IClipboardStudioService
 {
     IReadOnlyList<ClipboardItem> GetHistory();
+
+    /// <summary>Raised on any thread when the history changes.</summary>
+    event Action? HistoryChanged;
+
     Task<ClipboardItem> AddItemAsync(string text, string format = "Text");
     Task<string> TransformTextAsync(string text, TextTransformType transform);
     Task ClearHistoryAsync();
@@ -17,28 +21,40 @@ public interface IClipboardStudioService
     (bool isSensitive, SensitiveDataType type, string masked) AnalyzeSensitivity(string text);
 }
 
+/// <summary>The history is only kept in memory. It is gone when WinForge closes.</summary>
 public class ClipboardStudioService : IClipboardStudioService
 {
+    private const int MaxItems = 200;
+
+    private readonly object _lock = new();
     private readonly List<ClipboardItem> _history = new();
     private static readonly Regex CreditCardRegex = new(@"\b(?:\d[ -]*?){13,19}\b", RegexOptions.Compiled);
     private static readonly Regex AwsKeyRegex = new(@"\bAKIA[0-9A-Z]{16}\b", RegexOptions.Compiled);
     private static readonly Regex OpenAiKeyRegex = new(@"\bsk-[a-zA-Z0-9_\-]{20,}\b", RegexOptions.Compiled);
     private static readonly Regex GitHubTokenRegex = new(@"\bgh[pousr]_[0-9a-zA-Z]{36}\b", RegexOptions.Compiled);
 
-    public ClipboardStudioService()
-    {
-    }
+    public event Action? HistoryChanged;
 
-    public IReadOnlyList<ClipboardItem> GetHistory() => _history.OrderByDescending(h => h.IsPinned).ThenByDescending(h => h.Timestamp).ToList();
+    public IReadOnlyList<ClipboardItem> GetHistory()
+    {
+        lock (_lock) return _history.OrderByDescending(h => h.IsPinned).ThenByDescending(h => h.Timestamp).ToList();
+    }
 
     public Task<ClipboardItem> AddItemAsync(string text, string format = "Text")
     {
         if (string.IsNullOrWhiteSpace(text)) return Task.FromResult(new ClipboardItem());
 
-        // Don't add consecutive identical duplicates
-        if (_history.Count > 0 && _history[0].Text == text)
+        // Copying the same text again moves it to the top instead of listing it twice.
+        ClipboardItem? known;
+        lock (_lock)
         {
-            return Task.FromResult(_history[0]);
+            known = _history.FirstOrDefault(h => h.Text == text);
+            if (known != null) known.Timestamp = DateTime.UtcNow;
+        }
+        if (known != null)
+        {
+            HistoryChanged?.Invoke();
+            return Task.FromResult(known);
         }
 
         var (isSensitive, type, masked) = AnalyzeSensitivity(text);
@@ -54,15 +70,13 @@ public class ClipboardStudioService : IClipboardStudioService
             Timestamp = DateTime.UtcNow
         };
 
-        _history.Insert(0, item);
-
-        // Cap in-memory history to 200 items
-        if (_history.Count > 200)
+        lock (_lock)
         {
-            var unpinned = _history.Where(h => !h.IsPinned).LastOrDefault();
-            if (unpinned != null) _history.Remove(unpinned);
+            _history.Add(item);
+            if (_history.Count > MaxItems && _history.Where(h => !h.IsPinned).MinBy(h => h.Timestamp) is { } oldest) _history.Remove(oldest);
         }
 
+        HistoryChanged?.Invoke();
         return Task.FromResult(item);
     }
 
@@ -118,22 +132,19 @@ public class ClipboardStudioService : IClipboardStudioService
         return Task.FromResult(result);
     }
 
-    public Task ClearHistoryAsync()
-    {
-        _history.RemoveAll(h => !h.IsPinned);
-        return Task.CompletedTask;
-    }
+    public Task ClearHistoryAsync() => Change(() => _history.RemoveAll(h => !h.IsPinned));
 
-    public Task SetPinnedAsync(string id, bool isPinned)
+    public Task SetPinnedAsync(string id, bool isPinned) => Change(() =>
     {
-        var item = _history.FirstOrDefault(h => h.Id == id);
-        if (item != null) item.IsPinned = isPinned;
-        return Task.CompletedTask;
-    }
+        if (_history.FirstOrDefault(h => h.Id == id) is { } item) item.IsPinned = isPinned;
+    });
 
-    public Task DeleteItemAsync(string id)
+    public Task DeleteItemAsync(string id) => Change(() => _history.RemoveAll(h => h.Id == id));
+
+    private Task Change(Action change)
     {
-        _history.RemoveAll(h => h.Id == id);
+        lock (_lock) change();
+        HistoryChanged?.Invoke();
         return Task.CompletedTask;
     }
 

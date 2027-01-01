@@ -24,6 +24,14 @@ public sealed partial class ClipboardStudioPage : Page
         }
     }
 
+    private void CopyItem_Click(object sender, RoutedEventArgs e)
+    {
+        if (sender is FrameworkElement elem && elem.DataContext is ClipboardItem item)
+        {
+            ViewModel.CopyItemCommand.Execute(item);
+        }
+    }
+
     private void TogglePin_Click(object sender, RoutedEventArgs e)
     {
         if (sender is FrameworkElement elem && elem.DataContext is ClipboardItem item)

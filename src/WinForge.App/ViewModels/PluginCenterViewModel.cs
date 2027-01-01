@@ -20,7 +20,7 @@ public partial class PluginCenterViewModel : ObservableObject
     private ObservableCollection<PluginItem> _plugins = new();
 
     [ObservableProperty]
-    private string _statusMessage = "Plugin ecosystem initialized.";
+    private string _statusMessage = string.Empty;
 
     [ObservableProperty]
     private int _activePluginCount;
@@ -36,17 +36,7 @@ public partial class PluginCenterViewModel : ObservableObject
             if (plugin.State == PluginState.Loaded) active++;
         }
         ActivePluginCount = active;
-        StatusMessage = $"{Plugins.Count} plugins available ({active} active).";
-    }
-
-    [RelayCommand]
-    public async Task TogglePluginAsync(PluginItem plugin)
-    {
-        if (plugin == null) return;
-        StatusMessage = $"Updating plugin {plugin.Manifest.Name}...";
-        var res = await _pluginService.TogglePluginAsync(plugin.Manifest.Id);
-        StatusMessage = res.Message;
-        RefreshPlugins();
+        StatusMessage = Plugins.Count == 0 ? "No plugins found." : $"{Plugins.Count} plugins found. None can run yet.";
     }
 
     [RelayCommand]

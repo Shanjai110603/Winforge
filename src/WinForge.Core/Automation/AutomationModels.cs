@@ -40,8 +40,10 @@ public class TriggerDefinition
         TriggerType.ProcessStarted => $"When process '{TargetValue}' starts",
         TriggerType.ProcessExited => $"When process '{TargetValue}' closes",
         TriggerType.TimeSchedule => $"At scheduled time '{TargetValue}'",
-        TriggerType.BatteryThreshold => $"When battery level ≤ {TargetValue}%",
-        TriggerType.NetworkConnected => $"When connected to network '{TargetValue}'",
+        TriggerType.BatteryThreshold => $"On battery, when charge is ≤ {TargetValue}%",
+        TriggerType.NetworkConnected => string.IsNullOrWhiteSpace(TargetValue)
+            ? "When connected to any network"
+            : $"When connected to network '{TargetValue}'",
         _ => "Manual execution"
     };
 }
@@ -70,7 +72,7 @@ public class ActionDefinition
         ActionType.SwitchProfile => $"Switch profile to '{ParameterValue}'",
         ActionType.LaunchApplication => $"Launch '{ParameterValue}'",
         ActionType.RunPowerShellScript => $"Execute script '{ParameterValue}'",
-        ActionType.PurgeTempCache => "Safely purge temporary cache",
+        ActionType.PurgeTempCache => "Delete old temporary files",
         ActionType.ShowNotification => $"Show notification '{ParameterValue}'",
         ActionType.KillProcess => $"Terminate process '{ParameterValue}'",
         _ => "No action"
@@ -89,9 +91,15 @@ public class WorkflowRule
     public DateTime? LastTriggeredAt { get; set; }
     public int ExecutionCount { get; set; }
 
+    /// <summary>What the last run did, or why it failed. Not kept between sessions.</summary>
+    public string LastResult { get; set; } = string.Empty;
+
     public string FormattedLastRun => LastTriggeredAt.HasValue
-        ? LastTriggeredAt.Value.ToString("yyyy-MM-dd HH:mm:ss")
+        ? $"{LastTriggeredAt.Value.ToLocalTime():yyyy-MM-dd HH:mm:ss}  {LastResult}".TrimEnd()
         : "Never run";
+
+    /// <summary>True if running it deletes files, closes programs or runs a script.</summary>
+    public bool IsRisky => Actions.Any(a => a.Type is ActionType.PurgeTempCache or ActionType.KillProcess or ActionType.RunPowerShellScript);
 
     public string StatusBadge => IsEnabled ? "Active" : "Disabled";
 }

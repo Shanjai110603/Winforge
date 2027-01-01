@@ -34,6 +34,12 @@ public partial class DashboardViewModel : ObservableObject, IDisposable
     private double _gpuPercent;
 
     [ObservableProperty]
+    private string _gpuText = "—";
+
+    [ObservableProperty]
+    private string _gpuDetailText = string.Empty;
+
+    [ObservableProperty]
     private double _diskPercent;
 
     [ObservableProperty]
@@ -61,7 +67,7 @@ public partial class DashboardViewModel : ObservableObject, IDisposable
     private string _batteryHealthBadge = "Detecting Battery...";
 
     [ObservableProperty]
-    private string _driveSmartBadge = "SMART: Healthy";
+    private string _driveSmartBadge = "Checking drive health...";
 
     public ObservableCollection<RecommendedAction> Opportunities { get; } = new();
     public ObservableCollection<AuditEntry> RecentAuditLogs { get; } = new();
@@ -72,13 +78,17 @@ public partial class DashboardViewModel : ObservableObject, IDisposable
         IEventBus eventBus,
         IAuditRepository auditRepo,
         ISystemMonitoringService monitoringService,
-        WinForge.Core.Hardware.IDeviceHealthService deviceHealthService)
+        WinForge.Core.Hardware.IDeviceHealthService deviceHealthService,
+        WinForge.Core.Profiles.IProfileService profiles)
     {
         _eventBus = eventBus;
         _auditRepo = auditRepo;
         _monitoringService = monitoringService;
         _deviceHealthService = deviceHealthService;
         _dispatcherQueue = DispatcherQueue.GetForCurrentThread();
+
+        ActiveProfileName = $"{profiles.Current} Profile";
+        _eventBus.Subscribe<ProfileActivatedEvent>(e => _dispatcherQueue?.TryEnqueue(() => ActiveProfileName = $"{e.ProfileName} Profile"));
 
         // 1. Immediately sample and display real system hardware metrics
         var initial = _monitoringService.CurrentMetrics ?? _monitoringService.SampleMetrics();
@@ -104,7 +114,9 @@ public partial class DashboardViewModel : ObservableObject, IDisposable
             {
                 if (bat.HasBattery)
                 {
-                    BatteryHealthBadge = $"🔋 {bat.BatteryHealthPercent:F0}% Health ({bat.WearLevelPercent:F0}% Wear)";
+                    BatteryHealthBadge = bat.IsHealthKnown
+                        ? $"🔋 {bat.BatteryHealthPercent:F0}% Health ({bat.WearLevelPercent:F0}% Wear)"
+                        : "🔋 Battery wear not reported";
                 }
                 else
                 {
@@ -115,10 +127,10 @@ public partial class DashboardViewModel : ObservableObject, IDisposable
             var drives = await _deviceHealthService.GetDrivesHealthAsync();
             if (drives.Count > 0)
             {
-                var primary = drives[0];
+                var primary = drives.MinBy(d => d.DriveIndex)!;
                 _dispatcherQueue?.TryEnqueue(() =>
                 {
-                    DriveSmartBadge = $"SMART: {primary.SmartStatus} • {primary.FormattedTemperature}";
+                    DriveSmartBadge = $"Drive health: {primary.SmartStatus}";
                 });
             }
         }
@@ -291,7 +303,9 @@ public partial class DashboardViewModel : ObservableObject, IDisposable
         CpuPercent = m.CpuPercent;
         RamPercent = Math.Round(m.RamPercent, 1);
         RamUsageText = $"{m.RamUsedGb:F1} / {m.RamTotalGb:F1} GB";
-        GpuPercent = m.GpuPercent;
+        GpuPercent = m.GpuPercent ?? 0;
+        GpuText = m.GpuPercent is { } gpu ? $"{gpu:0.#} %" : "—";
+        GpuDetailText = m.GpuPercent != null ? "Busiest part of the GPU" : "Not reported by this PC";
         DiskPercent = Math.Round(m.DiskPercent, 1);
         DiskUsageText = $"{m.DiskUsedGb:F0} / {m.DiskTotalGb:F0} GB";
         NetworkSpeedText = !string.IsNullOrEmpty(m.NetworkSpeedFormatted)

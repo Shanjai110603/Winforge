@@ -66,7 +66,8 @@ public record SystemMetrics
     public double RamUsedGb { get; init; }
     public double RamTotalGb { get; init; }
     public double RamPercent => RamTotalGb > 0 ? (RamUsedGb / RamTotalGb) * 100 : 0;
-    public double GpuPercent { get; init; }
+    /// <summary>Null if this PC does not report it.</summary>
+    public double? GpuPercent { get; init; }
     public double DiskActivePercent { get; init; }
     public double DiskUsedGb { get; init; }
     public double DiskTotalGb { get; init; }

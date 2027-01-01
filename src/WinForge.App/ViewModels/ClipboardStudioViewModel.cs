@@ -1,7 +1,10 @@
 using System.Collections.ObjectModel;
 using CommunityToolkit.Mvvm.ComponentModel;
 using CommunityToolkit.Mvvm.Input;
+using Microsoft.UI.Dispatching;
+using Windows.ApplicationModel.DataTransfer;
 using WinForge.Core.Clipboard;
+using WinForge.Settings;
 
 namespace WinForge.App.ViewModels;
 
@@ -9,10 +12,57 @@ public partial class ClipboardStudioViewModel : ObservableObject
 {
     private readonly IClipboardStudioService _clipboardService;
 
-    public ClipboardStudioViewModel(IClipboardStudioService clipboardService)
+    private readonly IClipboardMonitor _monitor;
+    private readonly ISettingsManager _settings;
+
+    public ClipboardStudioViewModel(IClipboardStudioService clipboardService, IClipboardMonitor monitor, ISettingsManager settings)
     {
         _clipboardService = clipboardService;
+        _monitor = monitor;
+        _settings = settings;
+        _isRecording = monitor.IsRunning;
+        _statusMessage = DescribeRecording(_isRecording);
         RefreshHistory();
+
+        var dispatcher = DispatcherQueue.GetForCurrentThread();
+        _clipboardService.HistoryChanged += () => dispatcher.TryEnqueue(RefreshHistory);
+    }
+
+    [ObservableProperty]
+    private bool _isRecording;
+
+    partial void OnIsRecordingChanged(bool value)
+    {
+        if (value && !_monitor.Start())
+        {
+            StatusMessage = "Windows did not allow WinForge to watch the clipboard.";
+            return;
+        }
+        if (!value) _monitor.Stop();
+        _settings.UpdateGeneral(g => g with { RecordClipboard = value });
+        StatusMessage = DescribeRecording(value);
+    }
+
+    private static string DescribeRecording(bool isRecording) => isRecording
+        ? "Text you copy is added to this list."
+        : "Recording is off. Turn it on to list the text you copy.";
+
+    [RelayCommand]
+    public void CopyItem(ClipboardItem item)
+    {
+        if (item == null) return;
+        try
+        {
+            var data = new DataPackage();
+            data.SetText(item.Text);
+            Clipboard.SetContent(data);
+            Clipboard.Flush(); // Keeps it pasteable after WinForge closes
+            StatusMessage = "Copied.";
+        }
+        catch (System.Runtime.InteropServices.COMException)
+        {
+            StatusMessage = "Another program is using the clipboard. Try again.";
+        }
     }
 
     [ObservableProperty]
@@ -31,16 +81,18 @@ public partial class ClipboardStudioViewModel : ObservableObject
     private string _transformedResult = string.Empty;
 
     [ObservableProperty]
-    private string _statusMessage = "Encrypted local clipboard history active.";
+    private string _statusMessage;
 
     [RelayCommand]
     public void RefreshHistory()
     {
+        var selected = SelectedItem;
         HistoryItems.Clear();
         foreach (var item in _clipboardService.GetHistory())
         {
             HistoryItems.Add(item);
         }
+        SelectedItem = selected != null && HistoryItems.Contains(selected) ? selected : null;
     }
 
     [RelayCommand]
@@ -50,7 +102,7 @@ public partial class ClipboardStudioViewModel : ObservableObject
 
         var item = await _clipboardService.AddItemAsync(CustomInputText.Trim());
         CustomInputText = string.Empty;
-        StatusMessage = "Added entry to local clipboard history.";
+        StatusMessage = "Added.";
         RefreshHistory();
     }
 

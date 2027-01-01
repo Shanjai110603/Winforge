@@ -10,6 +10,7 @@ public interface IMediaStudioService
     Task<CapturedImageItem> CaptureFullScreenAsync(string? customFileName = null);
     Task<ActionResult> RedactRegionAsync(string imagePath, Rectangle region, bool blackout = true);
     IReadOnlyList<CapturedImageItem> GetRecentCaptures();
+    string CapturesFolder { get; }
 }
 
 public class MediaStudioService : IMediaStudioService
@@ -31,11 +32,29 @@ public class MediaStudioService : IMediaStudioService
 
     #endregion
 
-    public MediaStudioService()
+    public MediaStudioService(string? folder = null)
     {
-        var localAppData = Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData);
-        _capturesDir = Path.Combine(localAppData, "WinForge", "Captures");
+        _capturesDir = folder ?? Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "WinForge", "Captures");
         Directory.CreateDirectory(_capturesDir);
+        LoadEarlierCaptures();
+    }
+
+    public string CapturesFolder => _capturesDir;
+
+    private void LoadEarlierCaptures()
+    {
+        if (!OperatingSystem.IsWindows()) return;
+        foreach (var file in new DirectoryInfo(_capturesDir).GetFiles("*.png").OrderByDescending(f => f.LastWriteTimeUtc).Take(50))
+        {
+            try
+            {
+                // Without validation only the header is read, which has the size.
+                using var stream = file.OpenRead();
+                using var image = Image.FromStream(stream, useEmbeddedColorManagement: false, validateImageData: false);
+                _recentCaptures.Add(new CapturedImageItem { FilePath = file.FullName, FileName = file.Name, Width = image.Width, Height = image.Height, CapturedAt = file.LastWriteTimeUtc });
+            }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or ArgumentException) { } // Not a picture
+        }
     }
 
     public IReadOnlyList<CapturedImageItem> GetRecentCaptures() => _recentCaptures.OrderByDescending(c => c.CapturedAt).ToList();
@@ -102,6 +121,9 @@ public class MediaStudioService : IMediaStudioService
                 using (var ms = new MemoryStream(fileBytes))
                 using (var bmp = new Bitmap(ms))
                 {
+                    region.Intersect(new Rectangle(0, 0, bmp.Width, bmp.Height));
+                    if (region.Width <= 0 || region.Height <= 0) return ActionResult.Fail("The chosen area is outside the picture.");
+
                     using (var gfx = Graphics.FromImage(bmp))
                     {
                         if (blackout)
@@ -123,7 +145,7 @@ public class MediaStudioService : IMediaStudioService
                     File.Move(tempPath, imagePath, overwrite: true);
                 }
 
-                return ActionResult.Ok("Applied redaction mask over specified region.", affectedCount: 1);
+                return ActionResult.Ok("The chosen area is black now. The original picture was replaced.", affectedCount: 1);
             }
             catch (Exception ex)
             {

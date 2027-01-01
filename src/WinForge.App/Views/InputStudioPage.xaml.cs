@@ -105,6 +105,18 @@ public sealed partial class InputStudioPage : Page
         ViewModel.ToggleKeyProbeCommand.Execute(null);
     }
 
+    private async void RuleEnabled_Click(object sender, RoutedEventArgs e)
+    {
+        if (sender is not CheckBox box) return;
+        var id = box.DataContext switch
+        {
+            RemapRuleItem rule => rule.Id,
+            KeyChordItem chord => chord.Id,
+            _ => null
+        };
+        if (id != null) await ViewModel.SetRuleEnabledAsync(id, box.IsChecked == true);
+    }
+
     private void RemoveRule_Click(object sender, RoutedEventArgs e)
     {
         if (sender is FrameworkElement elem && elem.DataContext is RemapRuleItem rule)

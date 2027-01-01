@@ -1,3 +1,4 @@
+using System.IO;
 using System;
 using System.Collections.Generic;
 using System.Collections.ObjectModel;
@@ -32,7 +33,7 @@ public partial class CommandPaletteViewModel : ObservableObject
 {
     private readonly IModuleRegistry _moduleRegistry;
     private readonly IActionEngine _actionEngine;
-    private readonly WinForge.Core.Maintenance.ISystemCleaner _cleaner;
+    private readonly SystemMaintenanceViewModel _maintenance;
     private readonly WinForge.Core.Network.INetworkService _networkService;
     private readonly WinForge.Core.Privacy.IPrivacyService _privacyService;
     private readonly WinForge.Core.Media.IScreenColorPickerService _colorPickerService;
@@ -60,7 +61,7 @@ public partial class CommandPaletteViewModel : ObservableObject
     public CommandPaletteViewModel(
         IModuleRegistry moduleRegistry,
         IActionEngine actionEngine,
-        WinForge.Core.Maintenance.ISystemCleaner cleaner,
+        SystemMaintenanceViewModel maintenance,
         WinForge.Core.Network.INetworkService networkService,
         WinForge.Core.Privacy.IPrivacyService privacyService,
         WinForge.Core.Media.IScreenColorPickerService colorPickerService,
@@ -72,7 +73,7 @@ public partial class CommandPaletteViewModel : ObservableObject
     {
         _moduleRegistry = moduleRegistry;
         _actionEngine = actionEngine;
-        _cleaner = cleaner;
+        _maintenance = maintenance;
         _networkService = networkService;
         _privacyService = privacyService;
         _colorPickerService = colorPickerService;
@@ -107,25 +108,25 @@ public partial class CommandPaletteViewModel : ObservableObject
         AddNavigationCommand("Dashboard", "Telemetry Dashboard", "Live CPU, RAM, GPU, battery, and storage metrics", "\uE80F");
         AddNavigationCommand("Storage", "Storage Analyzer Studio", "Disk capacity, largest space-hogging files, and developer junk", "\uEDA2");
         AddNavigationCommand("Files", "File Intelligence Studio", "Regex bulk rename, partial/full SHA-256 duplicate finder", "\uE8B7");
-        AddNavigationCommand("Apps", "Applications & Deep Uninstall", "Installed Win32 & UWP software, residual registry cleaner", "\uE71D");
+        AddNavigationCommand("Apps", "Applications & Deep Uninstall", "Installed programs, and what they leave behind", "\uE71D");
         AddNavigationCommand("Performance", "Process & RAM Manager", "Real-time process monitor, working set RAM trimming, kill tree", "\uE9D9");
-        AddNavigationCommand("System", "System Maintenance & Fix My PC", "DISM Component Store, SFC integrity, temporary files cleanup", "\uE90F");
+        AddNavigationCommand("System", "System Maintenance & Fix My PC", "Repair Windows files with DISM and SFC, delete temporary files", "\uE90F");
         AddNavigationCommand("Input", "Input Studio", "Low-level keyboard and mouse button remapping, chord layers", "\uE961");
         AddNavigationCommand("Windows", "Window Manager & Workspaces", "Multi-zone snap layouts, Always-on-Top pinning, workspaces", "\uE737");
-        AddNavigationCommand("Clipboard", "Clipboard Studio", "Searchable local encrypted clipboard history with image support", "\uF0E3");
-        AddNavigationCommand("Media", "Media Studio & Screen Tools", "Area screen capture, local OCR text extraction, lossless compression", "\uE722");
+        AddNavigationCommand("Clipboard", "Clipboard Studio", "History of copied text, kept in memory only", "\uF0E3");
+        AddNavigationCommand("Media", "Media Studio & Screen Tools", "Screenshots, blacking out private parts, color picker", "\uE722");
         AddNavigationCommand("Developer", "Developer Center", "Zero-latency JSON/XML formatting, JWT inspector, Base64 converter", "\uE7BE");
-        AddNavigationCommand("Network", "Network Diagnostics & Tools", "1-Click Internet Doctor, App bandwidth usage, DNS presets, Wi-Fi keys", "\uE88B");
+        AddNavigationCommand("Network", "Network Diagnostics & Tools", "1-Click Internet Doctor, apps using the internet, DNS presets, Wi-Fi keys", "\uE88B");
         AddNavigationCommand("Security", "Security Health & Shield Monitor", "Antivirus, Firewall, BitLocker audit, and unsigned process detector", "\uE72E");
         AddNavigationCommand("Logs", "Smart Log Monitor (Event Viewer)", "Translates crashes, BSODs, and hardware warnings into plain English", "\uE7BA");
         AddNavigationCommand("VirtualMachines", "Virtual Machine & Safe Sandbox Studio", "Zero-risk disposable sandbox, WSL Linux distros, and Hyper-V VMs", "\uE7F4");
-        AddNavigationCommand("Audio", "Audio Studio", "Per-application volume sliders, output device redirector", "\uE767");
+        AddNavigationCommand("Audio", "Audio Studio", "Volume and mute for each program", "\uE767");
         AddNavigationCommand("Privacy", "Privacy & Telemetry Shield", "One-click toggle to disable Windows diagnostics and advertising ID", "\uE72E");
         AddNavigationCommand("Gaming", "Gaming Optimization Center", "Game mode tweaks, high-performance power plan, GPU scheduling", "\uE7FC");
         AddNavigationCommand("Automation", "Automation Studio", "Adaptive battery rules, process trigger actions, profiles", "\uE945");
-        AddNavigationCommand("Plugins", "Plugin Center", "Modular extension loader and third-party PowerTools hooks", "\uE7B8");
+        AddNavigationCommand("Plugins", "Plugin Center", "Lists the plugins folder. Plugins cannot run yet", "\uE7B8");
         AddNavigationCommand("Audit", "Audit Log & Undo Center", "Track every change performed and reverse modifications with one click", "\uE81C");
-        AddNavigationCommand("Settings", "WinForge Settings", "Autostart, global hotkeys, theme preferences, backup database", "\uE713");
+        AddNavigationCommand("Settings", "WinForge Settings", "Autostart, search shortcut, theme and safety", "\uE713");
 
         // 2. Hardware & Device Health Built-in Actions
         _builtinCommands.Add(new PaletteItem
@@ -140,7 +141,7 @@ public partial class CommandPaletteViewModel : ObservableObject
             {
                 var b = await _deviceHealthService.GetBatteryHealthAsync();
                 if (!b.HasBattery) return ActionResult.Ok(b.FriendlyStatus);
-                return ActionResult.Ok($"Battery Health: {b.BatteryHealthPercent:F1}% ({b.WearLevelPercent:F1}% Wear) • Cycles: {b.CycleCount ?? 0} • {b.FriendlyStatus}");
+                return ActionResult.Ok($"{b.FormattedHealthPercent} • Cycles: {b.CycleCount?.ToString() ?? "not reported"} • {b.FriendlyStatus}");
             }
         });
 
@@ -163,15 +164,15 @@ public partial class CommandPaletteViewModel : ObservableObject
         _builtinCommands.Add(new PaletteItem
         {
             Id = "cmd:storage:smart",
-            Title = "Check Drive SMART Health & Temperatures",
-            Subtitle = "Queries predictive failure alerts, NVMe wear levels, and drive condition",
+            Title = "Check Drive Health",
+            Subtitle = "Shows what Windows and each drive report about its condition",
             Category = "Device Health",
             IconGlyph = "\uEDA2",
             Risk = ActionRisk.Safe,
             ActionToExecute = async () =>
             {
                 var drives = await _deviceHealthService.GetDrivesHealthAsync();
-                var msg = string.Join(" | ", drives.Select(d => $"{d.Model}: {d.SmartStatus} ({d.FormattedTemperature})"));
+                var msg = string.Join(" | ", drives.Select(d => $"{d.Model}: {d.SmartStatus}"));
                 return ActionResult.Ok(msg);
             }
         });
@@ -179,15 +180,15 @@ public partial class CommandPaletteViewModel : ObservableObject
         _builtinCommands.Add(new PaletteItem
         {
             Id = "cmd:ram:inspect",
-            Title = "Inspect RAM Slots & Channel Topology",
-            Subtitle = "Displays physical stick layout, clock speeds, and dual-channel status",
+            Title = "Inspect RAM Modules",
+            Subtitle = "Shows total memory, current use and installed modules",
             Category = "Device Health",
             IconGlyph = "\uE9D9",
             Risk = ActionRisk.Safe,
             ActionToExecute = async () =>
             {
                 var ram = await _deviceHealthService.GetRamTopologyAsync();
-                return ActionResult.Ok($"RAM: {ram.TotalPhysicalGb} GB Total ({ram.UsedPercent:F1}% Used) • {ram.ChannelMode} • {ram.InstalledSticks.Count} stick(s) installed.");
+                return ActionResult.Ok($"RAM: {ram.TotalPhysicalGb} GB Total ({ram.UsedPercent:F1}% Used) • {ram.FormattedSlots}.");
             }
         });
 
@@ -211,7 +212,7 @@ public partial class CommandPaletteViewModel : ObservableObject
         {
             Id = "cmd:network:doctor",
             Title = "Run 1-Click Internet Doctor & Repair",
-            Subtitle = "Flushes DNS, deletes ARP cache, renews DHCP IP, and verifies connection",
+            Subtitle = "Clears the DNS cache, asks for a new address and tests the connection",
             Category = "Network",
             IconGlyph = "\uE90F",
             Risk = ActionRisk.Safe,
@@ -236,12 +237,16 @@ public partial class CommandPaletteViewModel : ObservableObject
         _builtinCommands.Add(new PaletteItem
         {
             Id = "cmd:security:harden",
-            Title = "1-Click Harden Security Defenses",
-            Subtitle = "Enables firewall, configures UAC, and disables infected USB autorun",
+            Title = "Turn On Missing Protection",
+            Subtitle = "Opens the security page, which shows what is off",
             Category = "Security",
             IconGlyph = "\uE72E",
             Risk = ActionRisk.Review,
-            ActionToExecute = async () => await _securityMonitorService.HardenSecuritySettingsAsync()
+            ActionToExecute = () =>
+            {
+                _shellViewModel.NavigateTo("Security");
+                return Task.FromResult(ActionResult.Ok("Opened the security page."));
+            }
         });
 
         _builtinCommands.Add(new PaletteItem
@@ -274,16 +279,11 @@ public partial class CommandPaletteViewModel : ObservableObject
         {
             Id = "cmd:clean:junk",
             Title = "Clean System Junk & Temp Files",
-            Subtitle = "Safely removes Windows temporary files, crash dumps, and caches",
+            Subtitle = "Shows what will be removed, then deletes temporary files, crash dumps, and caches",
             Category = "Maintenance",
             IconGlyph = "\uE74D",
-            Risk = ActionRisk.Safe,
-            ActionToExecute = async () =>
-            {
-                var categories = await _cleaner.ScanJunkAsync();
-                var res = await _cleaner.CleanJunkAsync(categories);
-                return ActionResult.Ok($"Cleaned {res.TotalFilesDeleted} files, reclaiming {res.FormattedBytesReclaimed}.");
-            }
+            Risk = ActionRisk.Review,
+            ActionToExecute = () => _maintenance.QuickCleanAsync()
         });
     }
 
@@ -319,6 +319,7 @@ public partial class CommandPaletteViewModel : ObservableObject
             {
                 FilteredCommands.Add(cmd);
             }
+            SelectedItem = FilteredCommands.FirstOrDefault();
             return;
         }
 
@@ -347,26 +348,22 @@ public partial class CommandPaletteViewModel : ObservableObject
                 {
                     Id = $"app:{app.DisplayName}",
                     Title = app.DisplayName,
-                    Subtitle = $"Launch Application • {app.Publisher} (v{app.DisplayVersion})",
+                    Subtitle = $"Open its folder • {app.Publisher} (v{app.DisplayVersion})",
                     Category = "Installed Apps",
                     IconGlyph = "\uE71D",
                     Risk = ActionRisk.Safe,
                     ActionToExecute = () =>
                     {
+                        if (!Directory.Exists(app.InstallLocation)) return Task.FromResult(ActionResult.Fail($"{app.DisplayName} does not say where it is installed."));
                         try
                         {
-                            if (!string.IsNullOrEmpty(app.InstallLocation))
-                            {
-                                Process.Start(new ProcessStartInfo
-                                {
-                                    FileName = app.InstallLocation,
-                                    UseShellExecute = true
-                                });
-                                return Task.FromResult(ActionResult.Ok($"Launched {app.DisplayName}"));
-                            }
+                            Process.Start(new ProcessStartInfo { FileName = app.InstallLocation, UseShellExecute = true });
+                            return Task.FromResult(ActionResult.Ok($"Opened the folder of {app.DisplayName}"));
                         }
-                        catch { }
-                        return Task.FromResult(ActionResult.Ok($"Found {app.DisplayName}"));
+                        catch (Exception ex) when (ex is System.ComponentModel.Win32Exception or InvalidOperationException)
+                        {
+                            return Task.FromResult(ActionResult.Fail($"The folder could not be opened: {ex.Message}"));
+                        }
                     }
                 });
             }
@@ -381,17 +378,16 @@ public partial class CommandPaletteViewModel : ObservableObject
     [RelayCommand]
     public async Task ExecuteSelectedAsync()
     {
-        if (SelectedItem == null || SelectedItem.ActionToExecute == null)
-            return;
+        if (SelectedItem is not { ActionToExecute: { } execute } item) return;
 
-        ExecutionFeedback = $"Executing '{SelectedItem.Title}'...";
+        ExecutionFeedback = $"Executing '{item.Title}'...";
 
         try
         {
-            var result = await SelectedItem.ActionToExecute();
+            var result = await execute();
             ExecutionFeedback = result.Message;
 
-            if (SelectedItem.Category == "Navigation")
+            if (item.Category == "Navigation")
             {
                 _shellViewModel.IsCommandPaletteOpen = false;
             }

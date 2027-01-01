@@ -1,10 +1,12 @@
 using System.Collections.ObjectModel;
 using CommunityToolkit.Mvvm.ComponentModel;
 using CommunityToolkit.Mvvm.Input;
+using WinForge.App.Services;
 using WinForge.Common.Enums;
 using WinForge.Common.Models;
 using WinForge.Core.Storage;
 using WinForge.Database.Repositories;
+using WinForge.Settings;
 
 namespace WinForge.App.ViewModels;
 
@@ -25,15 +27,28 @@ public partial class StorageViewModel : ObservableObject
     private readonly IStorageAnalyzer _storageAnalyzer;
     private readonly IEmptyFolderFinder _emptyFolderFinder;
     private readonly IAuditRepository _auditRepository;
+    private readonly IConfirmationService _confirmation;
+    private readonly IElevatedStorageScanner _elevatedScanner;
+    private readonly IStorageHistoryService _history;
+    private readonly ISettingsManager _settings;
 
     public StorageViewModel(
         IStorageAnalyzer storageAnalyzer,
         IEmptyFolderFinder emptyFolderFinder,
-        IAuditRepository auditRepository)
+        IAuditRepository auditRepository,
+        IConfirmationService confirmation,
+        IElevatedStorageScanner elevatedScanner,
+        IStorageHistoryService history,
+        ISettingsManager settings)
     {
         _storageAnalyzer = storageAnalyzer;
         _emptyFolderFinder = emptyFolderFinder;
         _auditRepository = auditRepository;
+        _confirmation = confirmation;
+        _elevatedScanner = elevatedScanner;
+        _history = history;
+        _settings = settings;
+        _monthlyCheck = settings.Storage.MonthlyGrowthCheck;
 
         // Default path to user profile
         SelectedPath = Environment.GetFolderPath(Environment.SpecialFolder.UserProfile);
@@ -79,8 +94,73 @@ public partial class StorageViewModel : ObservableObject
     [ObservableProperty]
     private bool _hasResults;
 
+    [ObservableProperty]
+    private ObservableCollection<StorageNode> _folders = new();
+
+    [ObservableProperty]
+    private string _currentFolderText = string.Empty;
+
+    [ObservableProperty]
+    private bool _canGoUp;
+
+    // The folders opened so far, from the scanned folder down to the one on screen.
+    private readonly Stack<StorageNode> _openFolders = new();
+
+    public void OpenFolder(StorageNode folder)
+    {
+        if (folder.Children.Count == 0) return;
+        _openFolders.Push(folder);
+        ShowCurrentFolder();
+    }
+
     [RelayCommand]
-    public async Task AnalyzeAsync()
+    private void GoUp()
+    {
+        if (_openFolders.Count < 2) return;
+        _openFolders.Pop();
+        ShowCurrentFolder();
+    }
+
+    private void ShowCurrentFolder()
+    {
+        var folder = _openFolders.Peek();
+        Folders = new ObservableCollection<StorageNode>(folder.Children);
+        CurrentFolderText = $"{folder.FullPath}  |  {folder.FormattedSize}, of which {FormatBytes(folder.OwnFilesBytes)} in files directly here";
+        CanGoUp = _openFolders.Count > 1;
+    }
+
+    [ObservableProperty]
+    private bool _includeSystemFolders;
+
+    [ObservableProperty]
+    private bool _monthlyCheck;
+
+    partial void OnMonthlyCheckChanged(bool value) => _settings.UpdateStorage(s => s with { MonthlyGrowthCheck = value });
+
+    [ObservableProperty]
+    private string _growthText = string.Empty;
+
+    [ObservableProperty]
+    private ObservableCollection<FolderGrowth> _grownFolders = new();
+
+    private async Task ShowGrowthAsync(StorageScanResult result, bool isElevated)
+    {
+        try
+        {
+            var report = await Task.Run(() => _history.Record(result, isElevated));
+            GrowthText = report?.Summary ?? "This is the first scan of this folder. The next one shows what grew.";
+            GrownFolders = new ObservableCollection<FolderGrowth>(report?.Folders.Take(100) ?? Enumerable.Empty<FolderGrowth>());
+        }
+        catch (Exception ex)
+        {
+            // The scan itself worked, so still show it.
+            GrowthText = $"The scan history could not be saved: {ex.Message}";
+            GrownFolders = new ObservableCollection<FolderGrowth>();
+        }
+    }
+
+    [RelayCommand(IncludeCancelCommand = true)]
+    public async Task AnalyzeAsync(CancellationToken cancellationToken)
     {
         if (string.IsNullOrWhiteSpace(SelectedPath) || !Directory.Exists(SelectedPath))
         {
@@ -90,16 +170,39 @@ public partial class StorageViewModel : ObservableObject
 
         IsAnalyzing = true;
         ProgressText = $"Analyzing {SelectedPath}...";
+        bool hadResults = HasResults;
         HasResults = false;
+        bool finished = false;
 
         try
         {
+            // Files go by far faster than the screen can show them.
+            var lastUpdate = System.Diagnostics.Stopwatch.StartNew();
             var progress = new Progress<(int count, string path)>(p =>
             {
+                if (finished || lastUpdate.ElapsedMilliseconds < 200) return;
+                lastUpdate.Restart();
                 ProgressText = $"Scanned {p.count:N0} files... {p.path}";
             });
 
-            var result = await _storageAnalyzer.AnalyzeDirectoryAsync(SelectedPath, maxDepth: 3, progress);
+            StorageScanResult? result = null;
+            bool isElevated = false;
+            if (IncludeSystemFolders)
+            {
+                ProgressText = "Waiting for administrator permission...";
+                result = await _elevatedScanner.ScanAsync(SelectedPath, new Progress<string>(text =>
+                {
+                    if (!finished) ProgressText = text;
+                }), cancellationToken);
+                isElevated = result != null;
+            }
+            result ??= await _storageAnalyzer.AnalyzeDirectoryAsync(SelectedPath, maxDepth: int.MaxValue, progress, cancellationToken);
+            finished = true;
+            await ShowGrowthAsync(result, isElevated);
+
+            _openFolders.Clear();
+            _openFolders.Push(result.RootNode!);
+            ShowCurrentFolder();
 
             TotalSizeFormatted = result.FormattedTotalSize;
             TotalFiles = result.TotalFileCount;
@@ -124,10 +227,18 @@ public partial class StorageViewModel : ObservableObject
             HasDevJunk = result.DeveloperJunkFolders.Count > 0;
             HasResults = true;
 
-            ProgressText = $"Analysis complete in {result.ScanDuration.TotalSeconds:F1}s. Total: {result.FormattedTotalSize} across {result.TotalFileCount:N0} files.";
+            ProgressText = result.Summary;
+            if (IncludeSystemFolders && !isElevated) ProgressText += " Administrator permission was not given, so this is a normal scan.";
+        }
+        catch (OperationCanceledException)
+        {
+            finished = true;
+            HasResults = hadResults;
+            ProgressText = hadResults ? "Scan cancelled. The results below are from the previous scan." : "Scan cancelled.";
         }
         catch (Exception ex)
         {
+            finished = true;
             ProgressText = $"Analysis error: {ex.Message}";
         }
         finally
@@ -141,36 +252,46 @@ public partial class StorageViewModel : ObservableObject
     {
         if (DeveloperJunkFolders.Count == 0) return;
 
+        var folders = DeveloperJunkFolders.ToList();
+        var confirmed = await _confirmation.ConfirmAsync(new ActionPreview
+        {
+            Title = "Remove build folders?",
+            Explanation = $"{folders.Count} folders ({FormatBytes(folders.Sum(f => f.SizeBytes))}) will be moved to the Recycle Bin. Your build tools recreate them when needed.",
+            Risk = ActionRisk.Review,
+            AffectedItems = folders.Select(f => $"{f.FullPath} ({f.FormattedSize})").ToList(),
+            Warnings = new[] { "Disk space is freed once the Recycle Bin is emptied." }
+        }, "Move to Recycle Bin");
+        if (!confirmed)
+        {
+            ProgressText = "Cancelled. Nothing was deleted.";
+            return;
+        }
+
         IsAnalyzing = true;
-        ProgressText = "Cleaning developer junk folders...";
+        ProgressText = "Removing build folders...";
 
         try
         {
-            var result = await _storageAnalyzer.CleanDeveloperJunkAsync(DeveloperJunkFolders.ToList());
+            var result = await _storageAnalyzer.CleanDeveloperJunkAsync(folders);
+            ProgressText = result.Message;
 
-            if (result.Success)
+            await _auditRepository.InsertAsync(new AuditEntry
             {
-                ProgressText = result.Message;
+                ModuleId = "storage_intelligence",
+                ActionId = "dev_junk_clean",
+                Target = SelectedPath,
+                DetailsJson = $"{{\"cleanedCount\": {result.AffectedCount}}}",
+                RiskLevel = ActionRisk.Review,
+                IsUndoable = false, // Restored from the Recycle Bin, not from here
+                Status = result.Success ? "Success" : "Failed"
+            });
 
-                await _auditRepository.InsertAsync(new AuditEntry
-                {
-                    ModuleId = "storage_intelligence",
-                    ActionId = "dev_junk_clean",
-                    Target = SelectedPath,
-                    DetailsJson = $"{{\"cleanedCount\": {result.AffectedCount}}}",
-                    RiskLevel = ActionRisk.Review,
-                    IsUndoable = true,
-                    Status = "Success"
-                });
-
-                DeveloperJunkFolders.Clear();
-                HasDevJunk = false;
-                TotalDevJunkFormatted = "0 B";
-            }
-            else
-            {
-                ProgressText = $"Failed: {result.ErrorMessage}";
-            }
+            // Keep anything that could not be removed in the list.
+            var remaining = folders.Where(f => Directory.Exists(f.FullPath)).ToList();
+            DeveloperJunkFolders.Clear();
+            foreach (var folder in remaining) DeveloperJunkFolders.Add(folder);
+            HasDevJunk = remaining.Count > 0;
+            TotalDevJunkFormatted = FormatBytes(remaining.Sum(f => f.SizeBytes));
         }
         catch (Exception ex)
         {
@@ -300,14 +421,28 @@ public partial class StorageViewModel : ObservableObject
     {
         if (EmptyFolders.Count == 0) return;
 
+        var folders = EmptyFolders.ToList();
+        var confirmed = await _confirmation.ConfirmAsync(new ActionPreview
+        {
+            Title = "Delete empty folders?",
+            Explanation = $"{folders.Count} empty folders will be deleted. Folders that are no longer empty are skipped.",
+            Risk = ActionRisk.Review,
+            IsReversible = false,
+            AffectedItems = folders.Select(f => f.FullPath).ToList(),
+            Warnings = new[] { "Some programs expect their empty folders to exist. Empty folders take up almost no disk space." }
+        }, "Delete");
+        if (!confirmed)
+        {
+            EmptyFolderStatusMessage = "Cancelled. Nothing was deleted.";
+            return;
+        }
+
         IsEmptyFolderScanning = true;
-        EmptyFolderStatusMessage = "Purging empty directories...";
+        EmptyFolderStatusMessage = "Deleting empty folders...";
 
         try
         {
-            var paths = EmptyFolders.Select(f => f.FullPath).ToList();
-            var result = await _emptyFolderFinder.DeleteEmptyFoldersAsync(paths);
-
+            var result = await _emptyFolderFinder.DeleteEmptyFoldersAsync(folders.Select(f => f.FullPath).ToList());
             EmptyFolderStatusMessage = result.Message;
 
             await _auditRepository.InsertAsync(new AuditEntry
@@ -318,12 +453,15 @@ public partial class StorageViewModel : ObservableObject
                 DetailsJson = $"{{\"count\": {result.AffectedCount}}}",
                 RiskLevel = ActionRisk.Review,
                 IsUndoable = false,
-                Status = "Success"
+                Status = result.Success ? "Success" : "Failed"
             });
 
+            // Keep anything that could not be deleted in the list.
+            var remaining = folders.Where(f => Directory.Exists(f.FullPath)).ToList();
             EmptyFolders.Clear();
-            HasEmptyFolders = false;
-            EmptyFoldersCount = 0;
+            foreach (var folder in remaining) EmptyFolders.Add(folder);
+            EmptyFoldersCount = remaining.Count;
+            HasEmptyFolders = remaining.Count > 0;
         }
         catch (Exception ex)
         {

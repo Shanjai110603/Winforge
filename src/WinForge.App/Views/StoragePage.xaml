@@ -115,8 +115,138 @@
                 <ProgressBar IsIndeterminate="{x:Bind ViewModel.IsAnalyzing, Mode=OneWay}"
                              Visibility="{x:Bind ViewModel.IsAnalyzing, Mode=OneWay}"/>
                 <TextBlock Text="{x:Bind ViewModel.ProgressText, Mode=OneWay}"
-                           Style="{StaticResource CaptionTextBlockStyle}" Opacity="0.8"/>
+                           Style="{StaticResource CaptionTextBlockStyle}" Opacity="0.8" TextWrapping="Wrap"/>
+                <StackPanel Orientation="Horizontal" Spacing="24">
+                    <CheckBox Content="Include system folders (asks for administrator permission)"
+                              IsChecked="{x:Bind ViewModel.IncludeSystemFolders, Mode=TwoWay}"/>
+                    <CheckBox Content="Check monthly and tell me if a folder grows by 5 GB"
+                              ToolTipService.ToolTip="Scans the Windows drive once a month while WinForge is running."
+                              IsChecked="{x:Bind ViewModel.MonthlyCheck, Mode=TwoWay}"/>
+                </StackPanel>
+                <Button Content="Cancel scan" Command="{x:Bind ViewModel.AnalyzeCancelCommand}"
+                        Visibility="{x:Bind ViewModel.IsAnalyzing, Mode=OneWay}"/>
             </StackPanel>
+
+            <!-- Deletion Advisor -->
+            <Border Background="{ThemeResource CardBackgroundFillColorDefaultBrush}"
+                    BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}" BorderThickness="1"
+                    CornerRadius="8" Padding="16">
+                <StackPanel Spacing="12">
+                    <StackPanel Spacing="2">
+                        <TextBlock Text="What can I delete?" Style="{StaticResource SubtitleTextBlockStyle}" FontWeight="SemiBold"/>
+                        <TextBlock Text="{x:Bind Advisor.Status, Mode=OneWay}" TextWrapping="Wrap" Opacity="0.7" FontSize="12"/>
+                    </StackPanel>
+
+                    <StackPanel Orientation="Horizontal" Spacing="8">
+                        <Button Content="Find deletable files" Style="{StaticResource AccentButtonStyle}"
+                                Command="{x:Bind Advisor.ScanCommand}" CommandParameter="{x:Bind ViewModel.SelectedPath, Mode=OneWay}"/>
+                        <Button Content="Cancel" Command="{x:Bind Advisor.ScanCancelCommand}"/>
+                        <Button Content="Tick all safe items" Command="{x:Bind Advisor.SelectSafeCommand}"
+                                IsEnabled="{x:Bind Advisor.HasItems, Mode=OneWay}"/>
+                        <Button Content="Move ticked to Recycle Bin..." Command="{x:Bind Advisor.RecycleSelectedCommand}"
+                                IsEnabled="{x:Bind Advisor.HasItems, Mode=OneWay}"/>
+                    </StackPanel>
+
+                    <StackPanel Orientation="Horizontal" Spacing="12">
+                        <ComboBox Header="Suggest large files unused for" MinWidth="200" SelectedIndex="{x:Bind Advisor.AgeIndex, Mode=TwoWay}">
+                            <ComboBoxItem Content="6 months"/>
+                            <ComboBoxItem Content="12 months"/>
+                            <ComboBoxItem Content="24 months"/>
+                        </ComboBox>
+                        <ComboBox Header="Large means at least" MinWidth="160" SelectedIndex="{x:Bind Advisor.SizeIndex, Mode=TwoWay}">
+                            <ComboBoxItem Content="50 MB"/>
+                            <ComboBoxItem Content="100 MB"/>
+                            <ComboBoxItem Content="500 MB"/>
+                            <ComboBoxItem Content="1000 MB"/>
+                        </ComboBox>
+                    </StackPanel>
+
+                    <ProgressBar IsIndeterminate="{x:Bind Advisor.IsBusy, Mode=OneWay}" Visibility="{x:Bind Advisor.IsBusy, Mode=OneWay}"/>
+
+                    <ListView ItemsSource="{x:Bind Advisor.Items, Mode=OneWay}" SelectionMode="None" MaxHeight="480"
+                              Visibility="{x:Bind Advisor.HasItems, Mode=OneWay}">
+                        <ListView.ItemTemplate>
+                            <DataTemplate x:DataType="storage:DeletionAdvice">
+                                <Grid ColumnSpacing="12" Padding="4,8">
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="32"/>
+                                        <ColumnDefinition Width="110"/>
+                                        <ColumnDefinition Width="*"/>
+                                        <ColumnDefinition Width="80"/>
+                                        <ColumnDefinition Width="Auto"/>
+                                        <ColumnDefinition Width="Auto"/>
+                                    </Grid.ColumnDefinitions>
+                                    <CheckBox Grid.Column="0" MinWidth="0" IsEnabled="{x:Bind CanRecycle}"
+                                              AutomationProperties.Name="{x:Bind Name}"
+                                              IsChecked="{x:Bind IsSelected, Mode=TwoWay}"/>
+                                    <TextBlock Grid.Column="1" Text="{x:Bind VerdictText}" FontWeight="SemiBold" VerticalAlignment="Center"/>
+                                    <StackPanel Grid.Column="2" VerticalAlignment="Center">
+                                        <TextBlock Text="{x:Bind Name}" FontWeight="SemiBold" TextTrimming="CharacterEllipsis"/>
+                                        <TextBlock Text="{x:Bind Reason}" TextWrapping="Wrap" FontSize="12"/>
+                                        <TextBlock Text="{x:Bind Details}" Opacity="0.6" FontSize="11" TextTrimming="CharacterEllipsis"/>
+                                    </StackPanel>
+                                    <TextBlock Grid.Column="3" Text="{x:Bind FormattedSize}" FontWeight="Bold" VerticalAlignment="Center" HorizontalAlignment="Right"/>
+                                    <Button Grid.Column="4" Content="Show" Tag="{x:Bind FullPath}" Click="OpenLocation_Click" VerticalAlignment="Center"/>
+                                    <Button Grid.Column="5" Content="Always keep" Tag="{x:Bind FullPath}" Click="AlwaysKeep_Click" VerticalAlignment="Center"/>
+                                </Grid>
+                            </DataTemplate>
+                        </ListView.ItemTemplate>
+                    </ListView>
+
+                    <Expander Header="{x:Bind Advisor.KeptHeader, Mode=OneWay}" HorizontalAlignment="Stretch" HorizontalContentAlignment="Stretch">
+                        <StackPanel Spacing="8">
+                            <TextBlock Text="No WinForge tool deletes these. Add one with the Always keep button in the list above." TextWrapping="Wrap" FontSize="12" Opacity="0.7"/>
+                            <ListView ItemsSource="{x:Bind Advisor.KeptPaths, Mode=OneWay}" SelectionMode="None" MaxHeight="220">
+                                <ListView.ItemTemplate>
+                                    <DataTemplate x:DataType="x:String">
+                                        <Grid ColumnSpacing="12" Padding="4">
+                                            <Grid.ColumnDefinitions>
+                                                <ColumnDefinition Width="*"/>
+                                                <ColumnDefinition Width="Auto"/>
+                                            </Grid.ColumnDefinitions>
+                                            <TextBlock Text="{x:Bind}" VerticalAlignment="Center" TextTrimming="CharacterEllipsis"/>
+                                            <Button Grid.Column="1" Content="Remove from list" Tag="{x:Bind}" Click="StopKeeping_Click"/>
+                                        </Grid>
+                                    </DataTemplate>
+                                </ListView.ItemTemplate>
+                            </ListView>
+                        </StackPanel>
+                    </Expander>
+                </StackPanel>
+            </Border>
+
+            <!-- More ways to free space -->
+            <Border Background="{ThemeResource CardBackgroundFillColorDefaultBrush}"
+                    BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}" BorderThickness="1"
+                    CornerRadius="8" Padding="16">
+                <StackPanel Spacing="12">
+                    <StackPanel Spacing="2">
+                        <TextBlock Text="More ways to free space" Style="{StaticResource SubtitleTextBlockStyle}" FontWeight="SemiBold"/>
+                        <TextBlock Text="{x:Bind Reclaim.Status, Mode=OneWay}" TextWrapping="Wrap" Opacity="0.7" FontSize="12"/>
+                    </StackPanel>
+                    <Button Content="Check" Command="{x:Bind Reclaim.CheckCommand}" IsEnabled="{x:Bind Reclaim.IsIdle, Mode=OneWay}"/>
+                    <ProgressBar IsIndeterminate="{x:Bind Reclaim.IsBusy, Mode=OneWay}" Visibility="{x:Bind Reclaim.IsBusy, Mode=OneWay}"/>
+                    <ListView ItemsSource="{x:Bind Reclaim.Options, Mode=OneWay}" SelectionMode="None">
+                        <ListView.ItemTemplate>
+                            <DataTemplate x:DataType="storage:ReclaimOption">
+                                <Grid ColumnSpacing="16" Padding="4,8">
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="*"/>
+                                        <ColumnDefinition Width="90"/>
+                                        <ColumnDefinition Width="Auto"/>
+                                    </Grid.ColumnDefinitions>
+                                    <StackPanel VerticalAlignment="Center">
+                                        <TextBlock Text="{x:Bind Name}" FontWeight="SemiBold"/>
+                                        <TextBlock Text="{x:Bind Explanation}" TextWrapping="Wrap" FontSize="12" Opacity="0.8"/>
+                                    </StackPanel>
+                                    <TextBlock Grid.Column="1" Text="{x:Bind FormattedSize}" FontWeight="Bold" VerticalAlignment="Center" HorizontalAlignment="Right"/>
+                                    <Button Grid.Column="2" Content="{x:Bind ButtonText}" Tag="{x:Bind}" Click="Reclaim_Click" VerticalAlignment="Center"/>
+                                </Grid>
+                            </DataTemplate>
+                        </ListView.ItemTemplate>
+                    </ListView>
+                </StackPanel>
+            </Border>
 
             <!-- Developer Junk Recommendation Card -->
             <Border Background="{ThemeResource SystemFillColorCautionBackgroundBrush}"
@@ -134,14 +264,14 @@
 
                     <StackPanel Grid.Column="1" Spacing="4" VerticalAlignment="Center">
                         <TextBlock Text="Developer Build Caches &amp; Node Modules Detected" FontWeight="Bold"/>
-                        <TextBlock Text="Clean reclaimable build artifacts and node_modules folders to instantly recover massive disk space." Opacity="0.8"/>
+                        <TextBlock Text="Build output and package folders your tools can recreate. They go to the Recycle Bin." Opacity="0.8"/>
                     </StackPanel>
 
                     <Button Grid.Column="2" Style="{StaticResource AccentButtonStyle}" VerticalAlignment="Center"
                             Command="{x:Bind ViewModel.CleanDeveloperJunkCommand}">
                         <StackPanel Orientation="Horizontal" Spacing="6">
                             <FontIcon Glyph="&#xE74D;" FontSize="14"/>
-                            <TextBlock Text="Reclaim Space"/>
+                            <TextBlock Text="Review and Remove..."/>
                         </StackPanel>
                     </Button>
                 </Grid>
@@ -205,6 +335,67 @@
                 </GridView>
             </StackPanel>
 
+            <!-- What grew -->
+            <StackPanel Spacing="12" Visibility="{x:Bind ViewModel.HasResults, Mode=OneWay}">
+                <TextBlock Text="What Grew" Style="{StaticResource SubtitleTextBlockStyle}" FontWeight="SemiBold"/>
+                <TextBlock Text="{x:Bind ViewModel.GrowthText, Mode=OneWay}" TextWrapping="Wrap" Opacity="0.8"/>
+                <ListView ItemsSource="{x:Bind ViewModel.GrownFolders, Mode=OneWay}" SelectionMode="None" MaxHeight="300">
+                    <ListView.ItemTemplate>
+                        <DataTemplate x:DataType="storage:FolderGrowth">
+                            <Grid ColumnSpacing="16" Padding="4,8">
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="*"/>
+                                    <ColumnDefinition Width="100"/>
+                                    <ColumnDefinition Width="Auto"/>
+                                </Grid.ColumnDefinitions>
+                                <StackPanel VerticalAlignment="Center">
+                                    <TextBlock Text="{x:Bind FullPath}" TextTrimming="CharacterEllipsis"/>
+                                    <TextBlock Text="{x:Bind Details}" Opacity="0.6" FontSize="11"/>
+                                </StackPanel>
+                                <TextBlock Grid.Column="1" Text="{x:Bind FormattedGrowth}" FontWeight="Bold" VerticalAlignment="Center" HorizontalAlignment="Right"/>
+                                <Button Grid.Column="2" Content="Show" Tag="{x:Bind FullPath}" Click="OpenLocation_Click" VerticalAlignment="Center"/>
+                            </Grid>
+                        </DataTemplate>
+                    </ListView.ItemTemplate>
+                </ListView>
+            </StackPanel>
+
+            <!-- Biggest folders -->
+            <StackPanel Spacing="12" Visibility="{x:Bind ViewModel.HasResults, Mode=OneWay}">
+                <TextBlock Text="Biggest Folders" Style="{StaticResource SubtitleTextBlockStyle}" FontWeight="SemiBold"/>
+                <StackPanel Orientation="Horizontal" Spacing="12">
+                    <Button Content="Up" Command="{x:Bind ViewModel.GoUpCommand}" IsEnabled="{x:Bind ViewModel.CanGoUp, Mode=OneWay}"/>
+                    <TextBlock Text="{x:Bind ViewModel.CurrentFolderText, Mode=OneWay}" VerticalAlignment="Center" Opacity="0.8"/>
+                </StackPanel>
+
+                <Border Background="{ThemeResource CardBackgroundFillColorDefaultBrush}"
+                        BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}" BorderThickness="1"
+                        CornerRadius="8" Padding="12">
+                    <ListView ItemsSource="{x:Bind ViewModel.Folders, Mode=OneWay}" SelectionMode="None" MaxHeight="420"
+                              IsItemClickEnabled="True" ItemClick="Folder_ItemClick">
+                        <ListView.ItemTemplate>
+                            <DataTemplate x:DataType="storage:StorageNode">
+                                <Grid ColumnSpacing="16" Padding="4,8">
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="*"/>
+                                        <ColumnDefinition Width="120"/>
+                                        <ColumnDefinition Width="90"/>
+                                        <ColumnDefinition Width="Auto"/>
+                                    </Grid.ColumnDefinitions>
+                                    <StackPanel Grid.Column="0" VerticalAlignment="Center">
+                                        <TextBlock Text="{x:Bind Name}" FontWeight="SemiBold" TextTrimming="CharacterEllipsis"/>
+                                        <TextBlock Text="{x:Bind Details}" Opacity="0.6" FontSize="11" TextWrapping="Wrap"/>
+                                    </StackPanel>
+                                    <ProgressBar Grid.Column="1" Value="{x:Bind PercentageOfParent}" Maximum="100" VerticalAlignment="Center"/>
+                                    <TextBlock Grid.Column="2" Text="{x:Bind FormattedSize}" FontWeight="Bold" VerticalAlignment="Center" HorizontalAlignment="Right"/>
+                                    <Button Grid.Column="3" Content="Show" Tag="{x:Bind FullPath}" Click="OpenLocation_Click" VerticalAlignment="Center"/>
+                                </Grid>
+                            </DataTemplate>
+                        </ListView.ItemTemplate>
+                    </ListView>
+                </Border>
+            </StackPanel>
+
             <!-- Top 50 Largest Space Hogs -->
             <StackPanel Spacing="12" Visibility="{x:Bind ViewModel.HasResults, Mode=OneWay}">
                 <TextBlock Text="Top Largest Space Hogs" Style="{StaticResource SubtitleTextBlockStyle}" FontWeight="SemiBold"/>
@@ -220,6 +411,7 @@
                                         <ColumnDefinition Width="Auto"/>
                                         <ColumnDefinition Width="*"/>
                                         <ColumnDefinition Width="120"/>
+                                        <ColumnDefinition Width="Auto"/>
                                     </Grid.ColumnDefinitions>
 
                                     <FontIcon Grid.Column="0" Glyph="&#xE8A5;" FontSize="18" VerticalAlignment="Center" Foreground="{ThemeResource AccentTextFillColorPrimaryBrush}"/>
@@ -230,6 +422,7 @@
                                     </StackPanel>
 
                                     <TextBlock Grid.Column="2" Text="{x:Bind FormattedSize}" VerticalAlignment="Center" HorizontalAlignment="Right" FontWeight="Bold"/>
+                                    <Button Grid.Column="3" Content="Show" Tag="{x:Bind FullPath}" Click="OpenLocation_Click" VerticalAlignment="Center"/>
                                 </Grid>
                             </DataTemplate>
                         </ListView.ItemTemplate>
@@ -265,7 +458,7 @@
                                 Command="{x:Bind ViewModel.PurgeEmptyFoldersCommand}">
                             <StackPanel Orientation="Horizontal" Spacing="6">
                                 <FontIcon Glyph="&#xE74D;" FontSize="14"/>
-                                <TextBlock Text="Purge All Empty Folders"/>
+                                <TextBlock Text="Delete Empty Folders..."/>
                             </StackPanel>
                         </Button>
                     </Grid>

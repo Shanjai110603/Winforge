@@ -28,6 +28,12 @@ public class DatabaseInitializer : IDatabaseInitializer
         ConnectionString = $"Data Source={DatabasePath}";
     }
 
+    public DatabaseInitializer(string databasePath)
+    {
+        DatabasePath = databasePath;
+        ConnectionString = $"Data Source={DatabasePath}";
+    }
+
     public SqliteConnection CreateConnection()
     {
         var conn = new SqliteConnection(ConnectionString);
@@ -102,6 +108,15 @@ public class DatabaseInitializer : IDatabaseInitializer
                 permissions_json TEXT NOT NULL,
                 is_enabled INTEGER DEFAULT 1,
                 installed_at TEXT NOT NULL
+            );
+
+            CREATE TABLE IF NOT EXISTS storage_scans (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                taken_utc TEXT NOT NULL,
+                root_path TEXT NOT NULL,
+                is_elevated INTEGER NOT NULL,
+                total_bytes INTEGER NOT NULL,
+                folders_json TEXT NOT NULL
             );
         ";
         cmd.ExecuteNonQuery();

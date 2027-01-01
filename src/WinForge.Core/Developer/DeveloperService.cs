@@ -146,9 +146,9 @@ public class DeveloperService : IDeveloperService
 
             using (var payloadDoc = JsonDocument.Parse(payloadJson))
             {
-                if (payloadDoc.RootElement.TryGetProperty("sub", out var subElem)) sub = subElem.GetString();
-                if (payloadDoc.RootElement.TryGetProperty("iss", out var issElem)) iss = issElem.GetString();
-                if (payloadDoc.RootElement.TryGetProperty("aud", out var audElem)) aud = audElem.GetString();
+                if (payloadDoc.RootElement.TryGetProperty("sub", out var subElem)) sub = ReadClaim(subElem);
+                if (payloadDoc.RootElement.TryGetProperty("iss", out var issElem)) iss = ReadClaim(issElem);
+                if (payloadDoc.RootElement.TryGetProperty("aud", out var audElem)) aud = ReadClaim(audElem);
 
                 if (payloadDoc.RootElement.TryGetProperty("exp", out var expElem) && expElem.TryGetInt64(out var expEpoch))
                 {
@@ -178,6 +178,11 @@ public class DeveloperService : IDeveloperService
             return new JwtInspectionResult { IsValid = false };
         }
     }
+
+    // The audience may be a list, which is valid.
+    private static string? ReadClaim(JsonElement value) => value.ValueKind == JsonValueKind.Array
+        ? string.Join(", ", value.EnumerateArray().Select(v => v.ToString()))
+        : value.ToString();
 
     private static string DecodeBase64Url(string base64Url)
     {
@@ -303,24 +308,19 @@ public class DeveloperService : IDeveloperService
         const string digits = "0123456789";
         const string special = "!@#$%^&*()-_=+[]{}|;:,.<>?";
 
-        var sb = new StringBuilder();
-        if (lowercase) sb.Append(lower);
-        if (uppercase) sb.Append(upper);
-        if (numbers) sb.Append(digits);
-        if (symbols) sb.Append(special);
+        var sets = new List<string>();
+        if (lowercase) sets.Add(lower);
+        if (uppercase) sets.Add(upper);
+        if (numbers) sets.Add(digits);
+        if (symbols) sets.Add(special);
+        if (sets.Count == 0) sets.AddRange(new[] { lower, digits });
 
-        if (sb.Length == 0) sb.Append(lower).Append(digits);
-
-        var chars = sb.ToString();
-        var bytes = new byte[Math.Clamp(length, 6, 128)];
-        RandomNumberGenerator.Fill(bytes);
-
-        var result = new StringBuilder(bytes.Length);
-        foreach (var b in bytes)
-        {
-            result.Append(chars[b % chars.Length]);
-        }
-        return result.ToString();
+        // One of each chosen kind, the rest from all of them, in random order
+        var characters = sets.Select(s => s[RandomNumberGenerator.GetInt32(s.Length)])
+            .Concat(RandomNumberGenerator.GetItems<char>(string.Concat(sets), Math.Clamp(length, 6, 128) - sets.Count))
+            .ToArray();
+        RandomNumberGenerator.Shuffle(characters.AsSpan());
+        return new string(characters);
     }
 
     public IReadOnlyList<HostsEntryItem> ReadHostsFile()
@@ -340,7 +340,7 @@ public class DeveloperService : IDeveloperService
                 var effective = isComment ? trimmed.TrimStart('#').Trim() : trimmed;
                 var parts = effective.Split(new[] { ' ', '\t' }, StringSplitOptions.RemoveEmptyEntries);
 
-                if (parts.Length >= 2)
+                if (parts.Length >= 2 && System.Net.IPAddress.TryParse(parts[0], out _)) // Otherwise it is plain text
                 {
                     result.Add(new HostsEntryItem
                     {

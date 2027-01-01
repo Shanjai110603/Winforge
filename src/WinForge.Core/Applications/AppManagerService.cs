@@ -1,12 +1,15 @@
 using System.Diagnostics;
 using Microsoft.Win32;
 using WinForge.Common.Models;
+using WinForge.Core.Safety;
 
 namespace WinForge.Core.Applications;
 
 public interface IAppManagerService
 {
     Task<IReadOnlyList<InstalledAppItem>> GetInstalledAppsAsync(CancellationToken cancellationToken = default);
+    /// <summary>True while Windows still lists the app, so its folders are in use and not leftovers.</summary>
+    Task<bool> IsInstalledAsync(InstalledAppItem app);
     Task<IReadOnlyList<LeftoverItem>> ScanLeftoversAsync(InstalledAppItem app, CancellationToken cancellationToken = default);
     Task<ActionResult> PurgeLeftoversAsync(IReadOnlyList<LeftoverItem> leftovers, CancellationToken cancellationToken = default);
     Task<ActionResult> RunUninstallAsync(InstalledAppItem app, bool silent = false);
@@ -14,7 +17,21 @@ public interface IAppManagerService
 
 public class AppManagerService : IAppManagerService
 {
-    public async Task<IReadOnlyList<InstalledAppItem>> GetInstalledAppsAsync(CancellationToken cancellationToken = default)
+    private readonly IRecycleBin _recycleBin;
+
+    public AppManagerService(IRecycleBin? recycleBin = null)
+    {
+        _recycleBin = recycleBin ?? new WindowsRecycleBin();
+    }
+
+    public async Task<bool> IsInstalledAsync(InstalledAppItem app)
+    {
+        var installed = await GetInstalledAppsAsync();
+        return installed.Any(a => a.Id.Equals(app.Id, StringComparison.OrdinalIgnoreCase) ||
+                                  a.DisplayName.Equals(app.DisplayName, StringComparison.OrdinalIgnoreCase));
+    }
+
+    public virtual async Task<IReadOnlyList<InstalledAppItem>> GetInstalledAppsAsync(CancellationToken cancellationToken = default)
     {
         return await Task.Run(() =>
         {
@@ -94,100 +111,115 @@ public class AppManagerService : IAppManagerService
         catch { }
     }
 
+    /// <summary>Folders in which installed apps normally keep their own folder.</summary>
+    protected virtual IReadOnlyList<string> GetLeftoverBaseDirectories() => new[]
+        {
+            Environment.SpecialFolder.LocalApplicationData,
+            Environment.SpecialFolder.ApplicationData,
+            Environment.SpecialFolder.CommonApplicationData,
+            Environment.SpecialFolder.ProgramFiles,
+            Environment.SpecialFolder.ProgramFilesX86
+        }
+        .Select(Environment.GetFolderPath)
+        .Where(p => !string.IsNullOrEmpty(p))
+        .Distinct(StringComparer.OrdinalIgnoreCase)
+        .ToList();
+
     public async Task<IReadOnlyList<LeftoverItem>> ScanLeftoversAsync(InstalledAppItem app, CancellationToken cancellationToken = default)
     {
+        var leftovers = new List<LeftoverItem>();
+        var name = GetLeftoverName(app);
+        if (name == null || await IsInstalledAsync(app)) return leftovers;
+
+        var installed = await GetInstalledAppsAsync(cancellationToken);
+
         return await Task.Run(() =>
         {
-            var leftovers = new List<LeftoverItem>();
-            var searchTerms = GetSearchKeywords(app);
-            if (searchTerms.Count == 0) return (IReadOnlyList<LeftoverItem>)leftovers;
+            // Match "<app>" or "<publisher>\<app>" exactly. A publisher's own folder is shared by its other apps.
+            var relativePaths = new List<string> { name };
+            var publisher = app.Publisher.Trim();
+            if (IsSafeFolderName(publisher)) relativePaths.Add(Path.Combine(publisher, name));
 
-            // Target base directories
-            var searchDirs = new List<string>
+            foreach (var baseDir in GetLeftoverBaseDirectories())
             {
-                Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
-                Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData),
-                Environment.GetFolderPath(Environment.SpecialFolder.CommonApplicationData),
-                Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles),
-                Environment.GetFolderPath(Environment.SpecialFolder.ProgramFilesX86)
-            };
-
-            foreach (var baseDir in searchDirs)
-            {
-                cancellationToken.ThrowIfCancellationRequested();
-                if (!Directory.Exists(baseDir)) continue;
-
-                try
+                foreach (var relative in relativePaths)
                 {
-                    var subDirs = Directory.EnumerateDirectories(baseDir);
-                    foreach (var dir in subDirs)
+                    cancellationToken.ThrowIfCancellationRequested();
+                    var dir = Path.Combine(baseDir, relative);
+                    if (!IsRemovableLeftover(dir, installed)) continue;
+
+                    leftovers.Add(new LeftoverItem
                     {
-                        var dirName = Path.GetFileName(dir);
-                        foreach (var term in searchTerms)
-                        {
-                            if (dirName.Equals(term, StringComparison.OrdinalIgnoreCase) ||
-                                (term.Length > 4 && dirName.Contains(term, StringComparison.OrdinalIgnoreCase)))
-                            {
-                                long size = CalculateDirectorySize(dir);
-                                leftovers.Add(new LeftoverItem
-                                {
-                                    Type = LeftoverType.Directory,
-                                    Path = dir,
-                                    SizeBytes = size,
-                                    Description = $"Residual application data in {Path.GetFileName(baseDir)}"
-                                });
-                                break;
-                            }
-                        }
-                    }
+                        Type = LeftoverType.Directory,
+                        Path = dir,
+                        SizeBytes = CalculateDirectorySize(dir),
+                        Description = $"Residual application data in {Path.GetFileName(baseDir)}"
+                    });
                 }
-                catch { }
             }
 
-            // Target Registry keys
-            ScanRegistryLeftovers(Registry.CurrentUser, @"Software", searchTerms, leftovers);
-            ScanRegistryLeftovers(Registry.LocalMachine, @"Software", searchTerms, leftovers);
+            foreach (var subKey in relativePaths)
+            {
+                if (!OperatingSystem.IsWindows()) break;
+                try
+                {
+                    using var key = Registry.CurrentUser.OpenSubKey($@"Software\{subKey}");
+                    if (key == null) continue;
+                    leftovers.Add(new LeftoverItem
+                    {
+                        Type = LeftoverType.RegistryKey,
+                        Path = $@"HKEY_CURRENT_USER\Software\{subKey}",
+                        Description = "Residual settings in the registry"
+                    });
+                }
+                catch (Exception ex) when (ex is System.Security.SecurityException or UnauthorizedAccessException or PlatformNotSupportedException)
+                {
+                    // Not readable, so not removable either
+                }
+            }
 
             return (IReadOnlyList<LeftoverItem>)leftovers;
         }, cancellationToken);
     }
 
-    private static void ScanRegistryLeftovers(RegistryKey rootKey, string subPath, List<string> terms, List<LeftoverItem> list)
+    private bool IsRemovableLeftover(string path, IReadOnlyList<InstalledAppItem> installed)
     {
-        try
-        {
-            using var softwareKey = rootKey.OpenSubKey(subPath);
-            if (softwareKey == null) return;
+        if (!Directory.Exists(path) || PathGuard.IsLink(new DirectoryInfo(path))) return false;
 
-            foreach (var keyName in softwareKey.GetSubKeyNames())
-            {
-                foreach (var term in terms)
-                {
-                    if (keyName.Equals(term, StringComparison.OrdinalIgnoreCase))
-                    {
-                        list.Add(new LeftoverItem
-                        {
-                            Type = LeftoverType.RegistryKey,
-                            Path = $@"{rootKey.Name}\{subPath}\{keyName}",
-                            Description = "Residual vendor registry key"
-                        });
-                        break;
-                    }
-                }
-            }
+        var full = PathGuard.Normalize(path);
+        var parent = Path.GetDirectoryName(full) ?? string.Empty;
+        var grandparent = Path.GetDirectoryName(parent) ?? string.Empty;
+        if (!IsSafeFolderName(Path.GetFileName(full))) return false;
+        if (!GetLeftoverBaseDirectories().Select(PathGuard.Normalize).Any(b =>
+                b.Equals(parent, StringComparison.OrdinalIgnoreCase) ||
+                b.Equals(grandparent, StringComparison.OrdinalIgnoreCase)))
+        {
+            return false;
         }
-        catch { }
+
+        // Another installed app may live in, or around, the same folder.
+        return !installed.Any(a =>
+        {
+            var location = a.InstallLocation?.Trim().Trim('"');
+            if (string.IsNullOrWhiteSpace(location) || !Path.IsPathFullyQualified(location)) return false;
+            var other = PathGuard.Normalize(location);
+            return PathGuard.IsSameOrUnder(other, full);
+        });
     }
 
     public async Task<ActionResult> PurgeLeftoversAsync(IReadOnlyList<LeftoverItem> leftovers, CancellationToken cancellationToken = default)
     {
+        var selected = leftovers.Where(l => l.IsSelected).ToList();
+        if (selected.Count == 0) return ActionResult.Fail("No leftovers selected for removal.");
+
+        var installed = await GetInstalledAppsAsync(cancellationToken);
+
         return await Task.Run(() =>
         {
-            var selected = leftovers.Where(l => l.IsSelected).ToList();
-            if (selected.Count == 0) return ActionResult.Fail("No leftovers selected for removal.");
-
-            int purgedCount = 0;
-            long bytesReclaimed = 0;
+            int recycled = 0;
+            int keysRemoved = 0;
+            int failed = 0;
+            string? firstError = null;
 
             foreach (var item in selected)
             {
@@ -195,43 +227,66 @@ public class AppManagerService : IAppManagerService
 
                 try
                 {
-                    if (item.Type == LeftoverType.Directory && Directory.Exists(item.Path))
+                    if (item.Type == LeftoverType.RegistryKey)
                     {
-                        Microsoft.VisualBasic.FileIO.FileSystem.DeleteDirectory(
-                            item.Path,
-                            Microsoft.VisualBasic.FileIO.UIOption.OnlyErrorDialogs,
-                            Microsoft.VisualBasic.FileIO.RecycleOption.SendToRecycleBin);
-
-                        purgedCount++;
-                        bytesReclaimed += item.SizeBytes;
+                        RemoveRegistryKey(item.Path);
+                        keysRemoved++;
                     }
-                    else if (item.Type == LeftoverType.File && File.Exists(item.Path))
+                    else if (item.Type == LeftoverType.Directory && IsRemovableLeftover(item.Path, installed))
                     {
-                        Microsoft.VisualBasic.FileIO.FileSystem.DeleteFile(
-                            item.Path,
-                            Microsoft.VisualBasic.FileIO.UIOption.OnlyErrorDialogs,
-                            Microsoft.VisualBasic.FileIO.RecycleOption.SendToRecycleBin);
-
-                        purgedCount++;
-                        bytesReclaimed += item.SizeBytes;
+                        PathGuard.ThrowIfKept(item.Path);
+                        _recycleBin.Recycle(item.Path);
+                        recycled++;
                     }
-                    else if (item.Type == LeftoverType.RegistryKey)
+                    else
                     {
-                        // Safe removal of HKCU subkey
-                        if (item.Path.StartsWith(@"HKEY_CURRENT_USER\Software\", StringComparison.OrdinalIgnoreCase))
-                        {
-                            var subKey = item.Path.Substring(@"HKEY_CURRENT_USER\Software\".Length);
-                            using var key = Registry.CurrentUser.OpenSubKey("Software", true);
-                            key?.DeleteSubKeyTree(subKey, false);
-                            purgedCount++;
-                        }
+                        throw new IOException($"'{item.Path}' is missing, protected or used by another app.");
                     }
                 }
-                catch { }
+                catch (Exception ex) when (ex is not OperationCanceledException)
+                {
+                    failed++;
+                    firstError ??= ex.Message;
+                }
             }
 
-            return ActionResult.Ok($"Safely removed {purgedCount} residual item(s) to Recycle Bin.", affectedCount: purgedCount, isUndoable: true);
+            var message = $"Moved {recycled} folders to the Recycle Bin.";
+            if (keysRemoved > 0) message += $" Removed {keysRemoved} registry keys; backups are in {RegistryBackupDirectory}.";
+            if (failed > 0) message += $" {failed} could not be removed: {firstError}";
+
+            int total = recycled + keysRemoved;
+            return total > 0 ? ActionResult.Ok(message, affectedCount: total) : ActionResult.Fail(message);
         }, cancellationToken);
+    }
+
+    private static string RegistryBackupDirectory => Path.Combine(
+        Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "WinForge", "backups");
+
+    // The registry has no Recycle Bin, so the key is exported first and kept if the export fails.
+    private static void RemoveRegistryKey(string path)
+    {
+        const string prefix = @"HKEY_CURRENT_USER\Software\";
+        var subKey = path.StartsWith(prefix, StringComparison.OrdinalIgnoreCase) ? path[prefix.Length..].Trim('\\') : string.Empty;
+        if (subKey.Length == 0 || subKey.Split('\\').Any(s => !IsSafeFolderName(s)))
+        {
+            throw new IOException($"'{path}' is not a removable registry key.");
+        }
+
+        Directory.CreateDirectory(RegistryBackupDirectory);
+        var backup = Path.Combine(RegistryBackupDirectory, $"{subKey.Replace('\\', '_')}_{DateTime.Now:yyyyMMdd_HHmmss}.reg");
+
+        var psi = new ProcessStartInfo("reg.exe") { UseShellExecute = false, CreateNoWindow = true };
+        foreach (var arg in new[] { "export", $@"HKCU\Software\{subKey}", backup, "/y" }) psi.ArgumentList.Add(arg);
+        using (var process = Process.Start(psi))
+        {
+            if (process == null || !process.WaitForExit(15000) || process.ExitCode != 0 || !File.Exists(backup))
+            {
+                throw new IOException($"Could not back up registry key '{path}', so it was kept.");
+            }
+        }
+
+        using var software = Registry.CurrentUser.OpenSubKey("Software", writable: true);
+        software?.DeleteSubKeyTree(subKey, throwOnMissingSubKey: false);
     }
 
     public async Task<ActionResult> RunUninstallAsync(InstalledAppItem app, bool silent = false)
@@ -250,6 +305,11 @@ public class AppManagerService : IAppManagerService
             try
             {
                 var (fileName, arguments) = ParseUninstallCommand(uninstallCmd);
+                if (Path.GetFileNameWithoutExtension(fileName).Equals("msiexec", StringComparison.OrdinalIgnoreCase))
+                {
+                    // Many programs register "change" (/I) here, which opens their setup instead of removing them.
+                    arguments = System.Text.RegularExpressions.Regex.Replace(arguments, @"^/I\s*(?=\{)", "/X", System.Text.RegularExpressions.RegexOptions.IgnoreCase);
+                }
 
                 var psi = new ProcessStartInfo
                 {
@@ -268,31 +328,32 @@ public class AppManagerService : IAppManagerService
         });
     }
 
-    private static List<string> GetSearchKeywords(InstalledAppItem app)
+    private static readonly HashSet<string> SharedFolderNames = new(StringComparer.OrdinalIgnoreCase)
     {
-        var terms = new List<string>();
+        "Microsoft", "Windows", "Windows NT", "Common Files", "Classes", "Policies", "Packages", "Programs",
+        "Temp", "Package Cache", "WindowsApps", "ModifiableWindowsApps", "Microsoft.NET", "dotnet", "WinForge"
+    };
 
-        // Strip version numbers or special tags
-        var cleanName = System.Text.RegularExpressions.Regex.Replace(app.DisplayName, @"\s+(\d+(\.\d+)*|\(x\d+\)|v\d+.*)$", string.Empty).Trim();
-        if (cleanName.Length >= 3) terms.Add(cleanName);
+    private static bool IsSafeFolderName(string name) =>
+        name.Length >= 3 && name.Trim('.', ' ').Length >= 3 &&
+        name.IndexOfAny(Path.GetInvalidFileNameChars()) < 0 && !name.Contains('\\') &&
+        !SharedFolderNames.Contains(name);
 
-        if (!string.IsNullOrWhiteSpace(app.Publisher) && app.Publisher.Length >= 3 && !app.Publisher.Contains("Microsoft", StringComparison.OrdinalIgnoreCase))
-        {
-            terms.Add(app.Publisher.Trim());
-        }
-
-        return terms.Distinct(StringComparer.OrdinalIgnoreCase).ToList();
+    private static string? GetLeftoverName(InstalledAppItem app)
+    {
+        // Strip version numbers or architecture tags
+        var name = System.Text.RegularExpressions.Regex.Replace(app.DisplayName, @"\s+(\d+(\.\d+)*|\(x\d+\)|v\d+.*)$", string.Empty).Trim();
+        return IsSafeFolderName(name) ? name : null;
     }
 
     private static long CalculateDirectorySize(string dirPath)
     {
         try
         {
-            var di = new DirectoryInfo(dirPath);
             long total = 0;
-            foreach (var fi in di.EnumerateFiles("*", SearchOption.AllDirectories))
+            foreach (var fi in PathGuard.EnumerateFiles(new DirectoryInfo(dirPath)))
             {
-                try { total += fi.Length; } catch { }
+                try { total += fi.Length; } catch (IOException) { }
             }
             return total;
         }

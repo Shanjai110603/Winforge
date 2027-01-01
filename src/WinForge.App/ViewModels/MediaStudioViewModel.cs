@@ -36,7 +36,7 @@ public partial class MediaStudioViewModel : ObservableObject
     private bool _isCapturing;
 
     [ObservableProperty]
-    private string _statusMessage = "Media Studio ready for screen capture, OCR, and redaction.";
+    private string _statusMessage = "Choose a picture, then drag over the part to hide.";
 
     [RelayCommand]
     public void RefreshCaptures()
@@ -71,28 +71,16 @@ public partial class MediaStudioViewModel : ObservableObject
         }
     }
 
-    [RelayCommand]
-    public async Task RedactCenterAsync()
+    /// <summary>Blackens part of the chosen picture, in the pixels of that picture.</summary>
+    public async Task<bool> RedactAsync(Rectangle area)
     {
-        if (SelectedCapture == null) return;
-
+        if (SelectedCapture is not { } capture) return false;
         IsCapturing = true;
-        StatusMessage = "Applying blackout redaction box to center of image...";
-
         try
         {
-            // Center 400x150 region
-            int rx = Math.Max(0, (SelectedCapture.Width / 2) - 200);
-            int ry = Math.Max(0, (SelectedCapture.Height / 2) - 75);
-            var rect = new Rectangle(rx, ry, 400, 150);
-
-            var result = await _mediaService.RedactRegionAsync(SelectedCapture.FilePath, rect, blackout: true);
+            var result = await _mediaService.RedactRegionAsync(capture.FilePath, area);
             StatusMessage = result.Message;
-            RefreshCaptures();
-        }
-        catch (Exception ex)
-        {
-            StatusMessage = $"Redaction failed: {ex.Message}";
+            return result.Success;
         }
         finally
         {
@@ -100,7 +88,16 @@ public partial class MediaStudioViewModel : ObservableObject
         }
     }
 
+    [RelayCommand]
+    public void OpenCapturesFolder()
+    {
+        using var process = System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo(_mediaService.CapturesFolder) { UseShellExecute = true });
+    }
+
     #region Screen Color Eyedropper State
+
+    [ObservableProperty]
+    private string _pickColorText = "Pick a color";
 
     [ObservableProperty]
     private ScreenColorResult _sampledColor = new(0, 0, 79, 70, 229, "#4F46E5", "rgb(79, 70, 229)", "hsl(244, 75%, 59%)", "cmyk(65%, 69%, 0%, 10%)");
@@ -109,8 +106,16 @@ public partial class MediaStudioViewModel : ObservableObject
     private ObservableCollection<ScreenColorResult> _colorHistory = new();
 
     [RelayCommand]
-    public void PickColorAtCursor()
+    public async Task PickColorAtCursorAsync()
     {
+        // Time to move the mouse from this button to the colour
+        for (var seconds = 3; seconds > 0; seconds--)
+        {
+            PickColorText = $"Point at the color... {seconds}";
+            await Task.Delay(1000);
+        }
+        PickColorText = "Pick a color";
+
         var result = _colorPickerService.SampleColorAtCursor();
         SampledColor = result;
 

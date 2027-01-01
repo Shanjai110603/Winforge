@@ -1,3 +1,5 @@
+using System.Text.Json;
+using System.Text.Json.Serialization;
 using WinForge.Common.Enums;
 using WinForge.Common.Models;
 using WinForge.Core.Security;
@@ -12,137 +14,57 @@ public interface IPluginManagerService
     ActionResult VerifyPermissions(string pluginId);
 }
 
+/// <summary>
+/// Lists plugins in the plugins folder. WinForge has nothing that can run them yet, so none is
+/// ever shown as active and none gets permissions.
+/// </summary>
 public class PluginManagerService : IPluginManagerService
 {
     private readonly List<PluginItem> _plugins = new();
     private readonly IPermissionManager _permissionManager;
+    private readonly string _folder;
 
     public PluginManagerService(IPermissionManager permissionManager)
+        : this(permissionManager, Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "WinForge", "plugins"))
+    {
+    }
+
+    public PluginManagerService(IPermissionManager permissionManager, string folder)
     {
         _permissionManager = permissionManager;
-        InitializeDefaultPlugins();
+        _folder = folder;
     }
 
-    private void InitializeDefaultPlugins()
+    public IReadOnlyList<PluginItem> GetPlugins()
     {
-        var localAppData = Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData);
-        var pluginsBaseDir = Path.Combine(localAppData, "WinForge", "plugins");
-
-        // 1. Git Assistant Plugin
-        _plugins.Add(new PluginItem
+        if (!Directory.Exists(_folder)) return _plugins.ToList();
+        foreach (var folder in Directory.GetDirectories(_folder))
         {
-            Manifest = new PluginManifest
+            try
             {
-                Id = "plugin-git-helper",
-                Name = "Git Repo Quick Actions",
-                Version = "1.2.0",
-                Author = "WinForge Community",
-                Description = "Adds Git repository branch status, quick commits, and dirty-tree badges to the command palette.",
-                RequiredPermissions = new List<PermissionType> { PermissionType.FileRead, PermissionType.ProcessRead },
-                HomepageUrl = "https://github.com/winforge/plugin-git-helper"
-            },
-            State = PluginState.Loaded,
-            InstallDirectory = Path.Combine(pluginsBaseDir, "git-helper")
-        });
-
-        // 2. Windows Terminal Accent Sync
-        _plugins.Add(new PluginItem
-        {
-            Manifest = new PluginManifest
-            {
-                Id = "plugin-terminal-sync",
-                Name = "Windows Terminal Theme Sync",
-                Version = "2.0.1",
-                Author = "WinForge Core",
-                Description = "Synchronizes your active Windows 11 accent color and dark/light mode with Windows Terminal profiles.",
-                RequiredPermissions = new List<PermissionType> { PermissionType.FileWrite },
-                HomepageUrl = "https://github.com/winforge/plugin-terminal-sync"
-            },
-            State = PluginState.Loaded,
-            InstallDirectory = Path.Combine(pluginsBaseDir, "terminal-sync")
-        });
-
-        // 3. OBS Studio Broadcast Bridge
-        _plugins.Add(new PluginItem
-        {
-            Manifest = new PluginManifest
-            {
-                Id = "plugin-obs-bridge",
-                Name = "OBS Studio Broadcast Bridge",
-                Version = "1.0.4",
-                Author = "MediaMods",
-                Description = "Enables OBS WebSocket connectivity to trigger scene changes and stream mute directly from hotkeys.",
-                RequiredPermissions = new List<PermissionType> { PermissionType.NetworkAccess, PermissionType.ProcessControl },
-                HomepageUrl = "https://github.com/winforge/plugin-obs-bridge"
-            },
-            State = PluginState.Loaded,
-            InstallDirectory = Path.Combine(pluginsBaseDir, "obs-bridge")
-        });
-
-        // 4. Scan disk for installed custom plugins from %LocalAppData%\WinForge\plugins
-        try
-        {
-            Directory.CreateDirectory(pluginsBaseDir);
-            foreach (var subDir in Directory.GetDirectories(pluginsBaseDir))
-            {
-                var manifestPath = Path.Combine(subDir, "plugin.json");
-                if (File.Exists(manifestPath))
-                {
-                    try
-                    {
-                        var json = File.ReadAllText(manifestPath);
-                        var manifest = System.Text.Json.JsonSerializer.Deserialize<PluginManifest>(json);
-                        if (manifest != null && !_plugins.Any(p => p.Manifest.Id == manifest.Id))
-                        {
-                            _plugins.Add(new PluginItem
-                            {
-                                Manifest = manifest,
-                                State = PluginState.Disabled,
-                                InstallDirectory = subDir
-                            });
-                        }
-                    }
-                    catch { }
-                }
+                var path = Path.Combine(folder, "plugin.json");
+                if (!File.Exists(path)) continue;
+                var manifest = JsonSerializer.Deserialize<PluginManifest>(File.ReadAllText(path), ManifestJson);
+                if (string.IsNullOrWhiteSpace(manifest?.Id) || _plugins.Any(p => p.Manifest.Id == manifest.Id)) continue;
+                _plugins.Add(new PluginItem { Manifest = manifest, State = PluginState.Disabled, InstallDirectory = folder });
             }
+            catch (Exception ex) when (ex is JsonException or IOException or UnauthorizedAccessException) { } // Not a readable plugin
         }
-        catch { }
-
-        // Register default grants for built-in plugins in permission manager
-        foreach (var p in _plugins)
-        {
-            foreach (var perm in p.Manifest.RequiredPermissions)
-            {
-                _permissionManager.GrantPermission(p.Manifest.Id, perm);
-            }
-        }
+        return _plugins.ToList();
     }
 
-    public IReadOnlyList<PluginItem> GetPlugins() => _plugins.ToList();
+    private static readonly JsonSerializerOptions ManifestJson = new()
+    {
+        PropertyNameCaseInsensitive = true,
+        Converters = { new JsonStringEnumConverter() }
+    };
 
     public Task<ActionResult> TogglePluginAsync(string id)
     {
         var item = _plugins.FirstOrDefault(p => p.Manifest.Id == id);
-        if (item == null) return Task.FromResult(ActionResult.Fail("Plugin not found."));
-
-        if (item.State == PluginState.Loaded)
-        {
-            item.State = PluginState.Disabled;
-            return Task.FromResult(ActionResult.Ok($"Disabled plugin '{item.Manifest.Name}'."));
-        }
-        else
-        {
-            // Verify permissions before enabling
-            var permCheck = VerifyPermissions(id);
-            if (!permCheck.Success)
-            {
-                item.State = PluginState.FailedPermissionCheck;
-                return Task.FromResult(permCheck);
-            }
-
-            item.State = PluginState.Loaded;
-            return Task.FromResult(ActionResult.Ok($"Enabled plugin '{item.Manifest.Name}'."));
-        }
+        return Task.FromResult(ActionResult.Fail(item == null
+            ? "Plugin not found."
+            : $"WinForge cannot run plugins yet, so '{item.Manifest.Name}' was not turned on."));
     }
 
     public Task<ActionResult> InstallPluginAsync(PluginManifest manifest)
@@ -157,8 +79,7 @@ public class PluginManagerService : IPluginManagerService
             return Task.FromResult(ActionResult.Fail($"Plugin with ID '{manifest.Id}' is already installed."));
         }
 
-        var localAppData = Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData);
-        var dir = Path.Combine(localAppData, "WinForge", "plugins", manifest.Id);
+        var dir = Path.Combine(_folder, manifest.Id);
 
         var item = new PluginItem
         {
@@ -168,7 +89,7 @@ public class PluginManagerService : IPluginManagerService
         };
 
         _plugins.Add(item);
-        return Task.FromResult(ActionResult.Ok($"Installed plugin '{manifest.Name}'. Enable it after reviewing permissions."));
+        return Task.FromResult(ActionResult.Ok($"Added '{manifest.Name}' to the list. WinForge cannot run plugins yet."));
     }
 
     public ActionResult VerifyPermissions(string pluginId)

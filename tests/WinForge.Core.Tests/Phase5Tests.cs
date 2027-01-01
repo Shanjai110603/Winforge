@@ -2,6 +2,7 @@ using WinForge.Common.Enums;
 using WinForge.Core.Automation;
 using WinForge.Core.Events;
 using WinForge.Core.Plugins;
+using WinForge.Core.Profiles;
 using WinForge.Core.Security;
 using WinForge.Core.Startup;
 using Xunit;
@@ -15,7 +16,7 @@ public class AutomationEngineTests
 
     public AutomationEngineTests()
     {
-        _service = new AutomationEngineService(_eventBus);
+        _service = new AutomationEngineService(_eventBus, profiles: new ProfileService(new FakePowerMode(), _eventBus));
     }
 
     [Fact]
@@ -76,6 +77,7 @@ public class AutomationEngineTests
     [Fact]
     public async Task ProcessTriggerAsync_ExecutesProcessStartTrigger()
     {
+        await _service.ToggleWorkflowAsync("rule-gaming-tuner"); // Off until the user wants it
         int executed = await _service.ProcessTriggerAsync(TriggerType.ProcessStarted, "steam.exe");
         Assert.True(executed >= 1);
 
@@ -84,38 +86,45 @@ public class AutomationEngineTests
     }
 }
 
-public class PluginManagerTests
+public class PluginManagerTests : IDisposable
 {
+    private readonly string _folder = Path.Combine(Path.GetTempPath(), $"wf_plugins_{Guid.NewGuid():N}");
     private readonly PermissionManager _permissionManager = new();
     private readonly PluginManagerService _service;
 
     public PluginManagerTests()
     {
-        _service = new PluginManagerService(_permissionManager);
+        _service = new PluginManagerService(_permissionManager, _folder);
+    }
+
+    public void Dispose()
+    {
+        if (Directory.Exists(_folder)) Directory.Delete(_folder, recursive: true);
     }
 
     [Fact]
-    public void GetPlugins_ReturnsDefaultSandboxedPlugins()
+    public void GetPlugins_ListsOnlyWhatIsInTheFolder()
     {
-        var plugins = _service.GetPlugins();
-        Assert.NotEmpty(plugins);
-        Assert.Contains(plugins, p => p.Manifest.Id == "plugin-git-helper");
-        Assert.Contains(plugins, p => p.Manifest.Id == "plugin-terminal-sync");
-        Assert.Contains(plugins, p => p.Manifest.Id == "plugin-obs-bridge");
-    }
+        Assert.Empty(_service.GetPlugins());
 
-    [Fact]
-    public async Task TogglePluginAsync_DisablesAndReEnablesPlugin()
-    {
-        var toggleOff = await _service.TogglePluginAsync("plugin-git-helper");
-        Assert.True(toggleOff.Success);
+        Directory.CreateDirectory(Path.Combine(_folder, "one"));
+        File.WriteAllText(Path.Combine(_folder, "one", "plugin.json"), """{"id":"one","name":"One","requiredPermissions":["FileRead"]}""");
+        Directory.CreateDirectory(Path.Combine(_folder, "broken"));
+        File.WriteAllText(Path.Combine(_folder, "broken", "plugin.json"), "not json");
 
-        var plugin = _service.GetPlugins().First(p => p.Manifest.Id == "plugin-git-helper");
+        var plugin = Assert.Single(_service.GetPlugins());
+        Assert.Equal("One", plugin.Manifest.Name);
         Assert.Equal(PluginState.Disabled, plugin.State);
+        Assert.False(_service.VerifyPermissions("one").Success);
+    }
 
-        var toggleOn = await _service.TogglePluginAsync("plugin-git-helper");
-        Assert.True(toggleOn.Success);
-        Assert.Equal(PluginState.Loaded, plugin.State);
+    [Fact]
+    public async Task TogglePluginAsync_SaysThatPluginsCannotRun()
+    {
+        await _service.InstallPluginAsync(new PluginManifest { Id = "one", Name = "One" });
+        var result = await _service.TogglePluginAsync("one");
+        Assert.False(result.Success);
+        Assert.Equal(PluginState.Disabled, _service.GetPlugins().Single().State);
     }
 
     [Fact]

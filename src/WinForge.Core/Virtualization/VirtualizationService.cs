@@ -8,6 +8,7 @@ using System.Text;
 using System.Threading;
 using System.Threading.Tasks;
 using WinForge.Common.Models;
+using WinForge.Core.Storage;
 
 namespace WinForge.Core.Virtualization;
 
@@ -46,7 +47,9 @@ public class VirtualizationService : IVirtualizationService
             // Check Hyper-V WMI namespace
             try
             {
-                using var searcher = new ManagementObjectSearcher(@"root\virtualization\v2", "SELECT * FROM Msvm_ComputerSystem");
+                using var searcher = new ManagementObjectSearcher(@"root\virtualization\v2", "SELECT Name FROM Msvm_ComputerSystem");
+                using var answer = searcher.Get();
+                _ = answer.Count; // Only now Windows is really asked
                 hasHyperV = true;
             }
             catch
@@ -59,9 +62,23 @@ public class VirtualizationService : IVirtualizationService
                 IsWindowsSandboxEnabled = hasSandbox,
                 IsWslInstalled = hasWsl,
                 IsHyperVEnabled = hasHyperV,
-                IsHardwareVirtualizationEnabled = true
+                IsHardwareVirtualizationEnabled = ReadHardwareVirtualization()
             };
         }, ct);
+    }
+
+    private static bool? ReadHardwareVirtualization()
+    {
+        try
+        {
+            // Once Windows runs its own hypervisor, the processor no longer reports the setting.
+            using var computer = new ManagementObjectSearcher("SELECT HypervisorPresent FROM Win32_ComputerSystem");
+            foreach (var item in computer.Get()) if (item["HypervisorPresent"] is true) return true;
+            using var processor = new ManagementObjectSearcher("SELECT VirtualizationFirmwareEnabled FROM Win32_Processor");
+            foreach (var item in processor.Get()) return item["VirtualizationFirmwareEnabled"] as bool?;
+        }
+        catch (Exception ex) when (ex is ManagementException or UnauthorizedAccessException or System.Runtime.InteropServices.COMException) { }
+        return null;
     }
 
     public async Task<ActionResult> LaunchSandboxAsync(SandboxConfig? config = null, CancellationToken ct = default)
@@ -86,11 +103,12 @@ public class VirtualizationService : IVirtualizationService
                 sb.AppendLine($"  <Networking>{config.Networking}</Networking>");
                 sb.AppendLine($"  <MemoryInMB>{config.MemoryInMB}</MemoryInMB>");
 
+                if (!string.IsNullOrEmpty(config.MappedHostFolder) && !Directory.Exists(config.MappedHostFolder)) return ActionResult.Fail($"The shared folder '{config.MappedHostFolder}' does not exist.");
                 if (!string.IsNullOrEmpty(config.MappedHostFolder) && Directory.Exists(config.MappedHostFolder))
                 {
                     sb.AppendLine("  <MappedFolders>");
                     sb.AppendLine("    <MappedFolder>");
-                    sb.AppendLine($"      <HostFolder>{config.MappedHostFolder}</HostFolder>");
+                    sb.AppendLine($"      <HostFolder>{System.Security.SecurityElement.Escape(config.MappedHostFolder)}</HostFolder>");
                     sb.AppendLine("      <SandboxFolder>C:\\Users\\WDAGUtilityAccount\\Desktop\\SharedFolder</SandboxFolder>");
                     sb.AppendLine($"      <ReadOnly>{(config.IsReadOnlyFolder ? "true" : "false")}</ReadOnly>");
                     sb.AppendLine("    </MappedFolder>");
@@ -100,7 +118,7 @@ public class VirtualizationService : IVirtualizationService
                 if (!string.IsNullOrEmpty(config.LogonCommand))
                 {
                     sb.AppendLine("  <LogonCommand>");
-                    sb.AppendLine($"    <Command>{config.LogonCommand}</Command>");
+                    sb.AppendLine($"    <Command>{System.Security.SecurityElement.Escape(config.LogonCommand)}</Command>");
                     sb.AppendLine("  </LogonCommand>");
                 }
 
@@ -145,32 +163,7 @@ public class VirtualizationService : IVirtualizationService
 
                 using var proc = Process.Start(psi);
                 var output = proc?.StandardOutput.ReadToEnd() ?? string.Empty;
-                proc?.WaitForExit(5000);
-
-                var lines = output.Split(new[] { '\r', '\n' }, StringSplitOptions.RemoveEmptyEntries);
-                foreach (var line in lines)
-                {
-                    var clean = line.Trim();
-                    if (clean.StartsWith("NAME", StringComparison.OrdinalIgnoreCase) || string.IsNullOrWhiteSpace(clean))
-                        continue;
-
-                    bool isDefault = clean.StartsWith("*");
-                    var tokens = clean.TrimStart('*', ' ').Split(new[] { ' ' }, StringSplitOptions.RemoveEmptyEntries);
-                    if (tokens.Length >= 3)
-                    {
-                        var name = tokens[0];
-                        var state = tokens[1];
-                        int ver = int.TryParse(tokens[2], out var v) ? v : 2;
-
-                        distros.Add(new WslDistroItem
-                        {
-                            Name = name,
-                            State = state,
-                            Version = ver,
-                            IsDefault = isDefault
-                        });
-                    }
-                }
+                distros.AddRange(ReadDistros(output));
             }
             catch { }
 
@@ -178,74 +171,61 @@ public class VirtualizationService : IVirtualizationService
         }, ct);
     }
 
-    public async Task<ActionResult> StartWslDistroAsync(string distroName, CancellationToken ct = default)
+    /// <summary>Reads the table of "wsl -l -v". Its headings and messages are in the language of Windows.</summary>
+    public static IReadOnlyList<WslDistroItem> ReadDistros(string output)
     {
-        return await Task.Run(() =>
+        var distros = new List<WslDistroItem>();
+        foreach (var line in output.Split(new[] { '\r', '\n' }, StringSplitOptions.RemoveEmptyEntries))
         {
-            try
+            // Name, state and version, two or more spaces apart. Other lines are headings or messages.
+            var match = System.Text.RegularExpressions.Regex.Match(line.Trim('\uFEFF'), @"^(\*?)\s*(\S.*?)\s{2,}(\S.*?)\s{2,}([12])\s*$");
+            if (!match.Success) continue;
+            distros.Add(new WslDistroItem
             {
-                var psi = new ProcessStartInfo
-                {
-                    FileName = "cmd.exe",
-                    Arguments = $"/c start wsl.exe -d {distroName}",
-                    UseShellExecute = true
-                };
-                Process.Start(psi);
-                return ActionResult.Ok($"Started WSL distribution '{distroName}' in a new console.");
-            }
-            catch (Exception ex)
-            {
-                return ActionResult.Fail($"Could not start distro: {ex.Message}");
-            }
-        }, ct);
+                Name = match.Groups[2].Value,
+                State = match.Groups[3].Value,
+                Version = int.Parse(match.Groups[4].Value),
+                IsDefault = match.Groups[1].Value == "*"
+            });
+        }
+        return distros;
     }
 
-    public async Task<ActionResult> TerminateWslDistroAsync(string distroName, CancellationToken ct = default)
-    {
-        return await Task.Run(() =>
-        {
-            try
-            {
-                var psi = new ProcessStartInfo
-                {
-                    FileName = "wsl.exe",
-                    Arguments = $"-t {distroName}",
-                    UseShellExecute = false,
-                    CreateNoWindow = true
-                };
-                using var proc = Process.Start(psi);
-                proc?.WaitForExit(5000);
-                return ActionResult.Ok($"Terminated WSL distribution '{distroName}'.");
-            }
-            catch (Exception ex)
-            {
-                return ActionResult.Fail($"Could not terminate distro: {ex.Message}");
-            }
-        }, ct);
-    }
+    private static string Wsl => Path.Combine(Environment.SystemDirectory, "wsl.exe");
 
-    public async Task<ActionResult> ShutdownAllWslAsync(CancellationToken ct = default)
+    public Task<ActionResult> StartWslDistroAsync(string distroName, CancellationToken ct = default) => Task.Run(() =>
     {
-        return await Task.Run(() =>
+        try
         {
-            try
-            {
-                var psi = new ProcessStartInfo
-                {
-                    FileName = "wsl.exe",
-                    Arguments = "--shutdown",
-                    UseShellExecute = false,
-                    CreateNoWindow = true
-                };
-                using var proc = Process.Start(psi);
-                proc?.WaitForExit(5000);
-                return ActionResult.Ok("Shut down all running WSL Linux instances and freed allocated RAM.");
-            }
-            catch (Exception ex)
-            {
-                return ActionResult.Fail($"Could not shutdown WSL: {ex.Message}");
-            }
-        }, ct);
+            var start = new ProcessStartInfo(Wsl) { UseShellExecute = true };
+            start.ArgumentList.Add("-d");
+            start.ArgumentList.Add(distroName);
+            using var process = Process.Start(start);
+            return ActionResult.Ok($"Opened '{distroName}' in a new window.");
+        }
+        catch (Exception ex) when (ex is System.ComponentModel.Win32Exception or InvalidOperationException)
+        {
+            return ActionResult.Fail($"'{distroName}' could not be started: {ex.Message}");
+        }
+    }, ct);
+
+    public Task<ActionResult> TerminateWslDistroAsync(string distroName, CancellationToken ct = default) =>
+        RunWslAsync(new[] { "-t", distroName }, $"Stopped '{distroName}'.", ct);
+
+    public Task<ActionResult> ShutdownAllWslAsync(CancellationToken ct = default) =>
+        RunWslAsync(new[] { "--shutdown" }, "Stopped Linux and freed its memory.", ct);
+
+    private static async Task<ActionResult> RunWslAsync(string[] arguments, string success, CancellationToken ct)
+    {
+        try
+        {
+            var (exitCode, _) = await new CommandRunner().RunAsync(Wsl, arguments, TimeSpan.FromSeconds(60), ct);
+            return exitCode == 0 ? ActionResult.Ok(success) : ActionResult.Fail("Linux did not accept the command. It may not be installed.");
+        }
+        catch (Exception ex) when (ex is IOException or TimeoutException or System.ComponentModel.Win32Exception)
+        {
+            return ActionResult.Fail($"Linux could not be stopped: {ex.Message}");
+        }
     }
 
     public async Task<IReadOnlyList<HyperVvmItem>> GetHyperVvmsAsync(CancellationToken ct = default)
@@ -277,10 +257,8 @@ public class VirtualizationService : IVirtualizationService
                         Id = id,
                         Name = name,
                         State = state,
-                        CpuUsagePercent = state == "Running" ? 5 : 0,
-                        MemoryAssignedMb = state == "Running" ? 4096 : 0,
-                        Uptime = state == "Running" ? "Active" : "Stopped",
-                        Status = "Ready"
+                        Uptime = state == "Running" && ulong.TryParse(obj["OnTimeInMilliseconds"]?.ToString(), out var on)
+                            ? $"On for {TimeSpan.FromMilliseconds(on):d\\.hh\\:mm}" : string.Empty
                     });
                 }
             }
@@ -296,27 +274,28 @@ public class VirtualizationService : IVirtualizationService
         {
             try
             {
-                // Can invoke PowerShell Hyper-V cmdlets (Start-VM, Stop-VM)
+                var name = vmName.Replace("'", "''").Replace("\"", string.Empty);
                 string psCommand = action.ToLowerInvariant() switch
                 {
-                    "start" => $"Start-VM -Name '{vmName}'",
-                    "stop" => $"Stop-VM -Name '{vmName}' -Force",
-                    "save" => $"Save-VM -Name '{vmName}'",
+                    "start" => $"Start-VM -Name '{name}'",
+                    "stop" => $"Stop-VM -Name '{name}' -Force",
+                    "save" => $"Save-VM -Name '{name}'",
                     _ => throw new ArgumentException($"Unsupported VM action: {action}")
                 };
 
                 var psi = new ProcessStartInfo
                 {
                     FileName = "powershell.exe",
-                    Arguments = $"-NoProfile -NonInteractive -Command \"{psCommand}\"",
+                    Arguments = $"-NoProfile -NonInteractive -Command \"{psCommand} -ErrorAction Stop\"",
                     UseShellExecute = false,
                     CreateNoWindow = true,
                     RedirectStandardError = true
                 };
 
                 using var proc = Process.Start(psi);
-                proc?.WaitForExit(10000);
+                proc?.WaitForExit(60000);
 
+                if (proc is { HasExited: false }) return ActionResult.Fail($"'{vmName}' did not answer in time.");
                 if (proc?.ExitCode == 0)
                 {
                     return ActionResult.Ok($"Executed {action} on VM '{vmName}'.");

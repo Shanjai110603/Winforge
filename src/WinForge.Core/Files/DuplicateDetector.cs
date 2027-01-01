@@ -1,6 +1,8 @@
+using System.ComponentModel;
 using System.IO.Hashing;
 using WinForge.Common.Enums;
 using WinForge.Common.Models;
+using WinForge.Core.Safety;
 
 namespace WinForge.Core.Files;
 
@@ -14,15 +16,28 @@ public record DuplicateScanOptions
     public bool IgnoreHiddenFiles { get; init; } = true;
 }
 
-public class DuplicateFileItem
+public class DuplicateFileItem : INotifyPropertyChanged
 {
+    private bool _isSelectedForRemoval;
+
+    public event PropertyChangedEventHandler? PropertyChanged;
+
     public string FullPath { get; set; } = string.Empty;
     public string FileName { get; set; } = string.Empty;
     public string DirectoryPath { get; set; } = string.Empty;
     public long SizeBytes { get; set; }
     public DateTime CreatedAt { get; set; }
     public DateTime ModifiedAt { get; set; }
-    public bool IsSelectedForRemoval { get; set; }
+    public bool IsSelectedForRemoval
+    {
+        get => _isSelectedForRemoval;
+        set
+        {
+            if (_isSelectedForRemoval == value) return;
+            _isSelectedForRemoval = value;
+            PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(nameof(IsSelectedForRemoval)));
+        }
+    }
 
     public string FormattedSize => FormatBytes(SizeBytes);
 
@@ -92,6 +107,13 @@ public class DuplicateDetector : IDuplicateDetector
 {
     private const int PartialHashBytes = 16 * 1024; // 16 KB
 
+    private readonly IRecycleBin _recycleBin;
+
+    public DuplicateDetector(IRecycleBin? recycleBin = null)
+    {
+        _recycleBin = recycleBin ?? new WindowsRecycleBin();
+    }
+
     public async Task<IReadOnlyList<DuplicateGroup>> ScanDuplicatesAsync(
         DuplicateScanOptions options,
         IProgress<(int scannedFiles, string currentFile)>? progress = null,
@@ -101,6 +123,7 @@ public class DuplicateDetector : IDuplicateDetector
         {
             var filesByLength = new Dictionary<long, List<string>>();
             int scannedCount = 0;
+            var seenPaths = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
 
             var extSet = options.IncludedExtensions != null && options.IncludedExtensions.Count > 0
                 ? new HashSet<string>(options.IncludedExtensions.Select(e => e.StartsWith('.') ? e : $".{e}"), StringComparer.OrdinalIgnoreCase)
@@ -112,45 +135,41 @@ public class DuplicateDetector : IDuplicateDetector
                 cancellationToken.ThrowIfCancellationRequested();
                 if (!Directory.Exists(root)) continue;
 
-                var searchOption = options.IncludeSubdirectories ? SearchOption.AllDirectories : SearchOption.TopDirectoryOnly;
+                // Links are not followed: the same file reached by two paths is not a duplicate.
+                var files = PathGuard.EnumerateFiles(
+                    new DirectoryInfo(root),
+                    recurse: options.IncludeSubdirectories,
+                    shouldEnter: d => !PathGuard.IsProtected(d.FullName) || IsUserFolder(d),
+                    cancellationToken: cancellationToken);
 
-                try
+                foreach (var fi in files)
                 {
-                    var fileEntries = Directory.EnumerateFiles(root, "*", searchOption);
-                    foreach (var file in fileEntries)
+                    scannedCount++;
+                    if (scannedCount % 50 == 0)
                     {
-                        cancellationToken.ThrowIfCancellationRequested();
-                        scannedCount++;
-
-                        if (scannedCount % 50 == 0)
-                        {
-                            progress?.Report((scannedCount, Path.GetFileName(file)));
-                        }
-
-                        try
-                        {
-                            var fi = new FileInfo(file);
-                            if (fi.Length < options.MinFileSizeBytes) continue;
-                            if (options.MaxFileSizeBytes.HasValue && fi.Length > options.MaxFileSizeBytes.Value) continue;
-                            if (options.IgnoreHiddenFiles && (fi.Attributes.HasFlag(FileAttributes.Hidden) || fi.Attributes.HasFlag(FileAttributes.System))) continue;
-                            if (extSet != null && !extSet.Contains(fi.Extension)) continue;
-
-                            if (!filesByLength.TryGetValue(fi.Length, out var list))
-                            {
-                                list = new List<string>();
-                                filesByLength[fi.Length] = list;
-                            }
-                            list.Add(file);
-                        }
-                        catch
-                        {
-                            // Skip inaccessible or locked files
-                        }
+                        progress?.Report((scannedCount, fi.Name));
                     }
-                }
-                catch
-                {
-                    // Skip root access denied
+
+                    try
+                    {
+                        if (PathGuard.IsCloudOnly(fi)) continue;
+                        if (fi.Length < options.MinFileSizeBytes) continue;
+                        if (options.MaxFileSizeBytes.HasValue && fi.Length > options.MaxFileSizeBytes.Value) continue;
+                        if (options.IgnoreHiddenFiles && (fi.Attributes.HasFlag(FileAttributes.Hidden) || fi.Attributes.HasFlag(FileAttributes.System))) continue;
+                        if (extSet != null && !extSet.Contains(fi.Extension)) continue;
+                        if (!seenPaths.Add(fi.FullName)) continue; // Overlapping roots
+
+                        if (!filesByLength.TryGetValue(fi.Length, out var list))
+                        {
+                            list = new List<string>();
+                            filesByLength[fi.Length] = list;
+                        }
+                        list.Add(fi.FullName);
+                    }
+                    catch (IOException)
+                    {
+                        // Vanished or locked while scanning
+                    }
                 }
             }
 
@@ -272,13 +291,13 @@ public class DuplicateDetector : IDuplicateDetector
 
         return new ActionPreview
         {
-            Title = "Duplicate Files Removal",
-            Explanation = $"Will safely delete {itemsToDelete.Count} duplicate files, reclaiming {FormatBytes(totalBytesToFree)} of disk space.",
+            Title = "Remove duplicate files?",
+            Explanation = $"{itemsToDelete.Count} duplicate files ({FormatBytes(totalBytesToFree)}) will be moved to the Recycle Bin. At least one copy of each is kept.",
             Risk = ActionRisk.Review,
             IsReversible = true, // Sent to Recycle Bin
             AffectedItems = itemsToDelete.Select(i => i.FullPath).ToList(),
             PotentialSpaceFreedBytes = totalBytesToFree,
-            Warnings = new[] { "Files will be moved to the Windows Recycle Bin and can be restored if needed." }
+            Warnings = new[] { "You can restore them from the Recycle Bin. Disk space is freed once the bin is emptied." }
         };
     }
 
@@ -295,45 +314,94 @@ public class DuplicateDetector : IDuplicateDetector
 
         int deletedCount = 0;
         long bytesFreed = 0;
+        int changedCount = 0;
+        int noCopyKeptCount = 0;
+        int protectedCount = 0;
+        int failedCount = 0;
+        string? firstError = null;
 
         await Task.Run(() =>
         {
-            foreach (var item in itemsToDelete)
+            foreach (var group in groups)
             {
-                cancellationToken.ThrowIfCancellationRequested();
+                var keepers = group.Items.Where(i => !i.IsSelectedForRemoval && File.Exists(i.FullPath)).ToList();
 
-                try
+                foreach (var item in group.Items.Where(i => i.IsSelectedForRemoval))
                 {
-                    if (File.Exists(item.FullPath))
+                    cancellationToken.ThrowIfCancellationRequested();
+                    if (!File.Exists(item.FullPath)) continue;
+
+                    if (keepers.Count == 0)
                     {
-                        if (moveToRecycleBin)
+                        noCopyKeptCount++;
+                        continue;
+                    }
+
+                    if (PathGuard.IsProtected(item.FullPath))
+                    {
+                        protectedCount++;
+                        continue;
+                    }
+
+                    try
+                    {
+                        // The files may have changed since the scan, so compare them again byte by byte.
+                        if (!keepers.Any(k => ContentsMatch(k.FullPath, item.FullPath, cancellationToken)))
                         {
-                            // In .NET on Windows, FileSystem.DeleteFile with RecycleOption sends to Recycle Bin
-                            Microsoft.VisualBasic.FileIO.FileSystem.DeleteFile(
-                                item.FullPath,
-                                Microsoft.VisualBasic.FileIO.UIOption.OnlyErrorDialogs,
-                                Microsoft.VisualBasic.FileIO.RecycleOption.SendToRecycleBin);
+                            changedCount++;
+                            continue;
                         }
-                        else
-                        {
-                            File.Delete(item.FullPath);
-                        }
+
+                        PathGuard.ThrowIfKept(item.FullPath);
+                        if (moveToRecycleBin) _recycleBin.Recycle(item.FullPath);
+                        else File.Delete(item.FullPath);
 
                         deletedCount++;
                         bytesFreed += item.SizeBytes;
                     }
-                }
-                catch
-                {
-                    // Skip files locked or in use
+                    catch (Exception ex) when (ex is not OperationCanceledException)
+                    {
+                        failedCount++;
+                        firstError ??= ex.Message;
+                    }
                 }
             }
         }, cancellationToken);
 
-        return ActionResult.Ok(
-            $"Deleted {deletedCount} duplicate files, freeing {FormatBytes(bytesFreed)}.",
-            affectedCount: deletedCount,
-            isUndoable: moveToRecycleBin);
+        var message = moveToRecycleBin
+            ? $"Moved {deletedCount} duplicate files ({FormatBytes(bytesFreed)}) to the Recycle Bin. Empty the bin to free the space."
+            : $"Deleted {deletedCount} duplicate files, freeing {FormatBytes(bytesFreed)}.";
+        if (noCopyKeptCount > 0) message += $" {noCopyKeptCount} skipped because every copy was selected; leave at least one unticked.";
+        if (changedCount > 0) message += $" {changedCount} skipped because they changed since the scan.";
+        if (protectedCount > 0) message += $" {protectedCount} skipped because they belong to Windows or an installed program.";
+        if (failedCount > 0) message += $" {failedCount} could not be deleted: {firstError}";
+
+        return deletedCount > 0
+            ? ActionResult.Ok(message, affectedCount: deletedCount)
+            : ActionResult.Fail(message);
+    }
+
+    // Documents, Downloads and similar are protected from deletion themselves, but are fine to look inside.
+    private static bool IsUserFolder(DirectoryInfo dir) => PathGuard.IsProtectedContainerOnly(dir.FullName);
+
+    internal static bool ContentsMatch(string pathA, string pathB, CancellationToken cancellationToken)
+    {
+        if (string.Equals(Path.GetFullPath(pathA), Path.GetFullPath(pathB), StringComparison.OrdinalIgnoreCase)) return false;
+
+        using var a = new FileStream(pathA, FileMode.Open, FileAccess.Read, FileShare.Read);
+        using var b = new FileStream(pathB, FileMode.Open, FileAccess.Read, FileShare.Read);
+        if (a.Length != b.Length) return false;
+
+        var bufferA = new byte[64 * 1024];
+        var bufferB = new byte[64 * 1024];
+        while (true)
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            int readA = a.ReadAtLeast(bufferA, bufferA.Length, throwOnEndOfStream: false);
+            int readB = b.ReadAtLeast(bufferB, bufferB.Length, throwOnEndOfStream: false);
+            if (readA != readB || !bufferA.AsSpan(0, readA).SequenceEqual(bufferB.AsSpan(0, readB))) return false;
+            if (readA == 0) return true;
+        }
     }
 
     private static string? ComputePartialHash(string filePath)

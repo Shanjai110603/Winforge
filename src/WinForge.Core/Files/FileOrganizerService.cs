@@ -366,8 +366,13 @@ public class FileOrganizerService : IFileOrganizerService
                     }
                 }
 
-                // Delete manifest after undo
-                try { File.Delete(manifestPath); } catch { }
+                if (restoredCount == 0) return ActionResult.Fail("No files were moved back. They may have been moved or deleted since.");
+
+                // Kept while some files still wait to be moved back
+                if (failedCount == 0)
+                {
+                    try { File.Delete(manifestPath); } catch { }
+                }
 
                 return ActionResult.Ok(
                     $"Restored {restoredCount} files to their original locations ({failedCount} failed).",

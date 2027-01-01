@@ -25,16 +25,20 @@
 
             <StackPanel Grid.Column="0" Spacing="4">
                 <TextBlock Text="Clipboard Studio &amp; Local History" Style="{StaticResource TitleTextBlockStyle}" FontWeight="Bold"/>
-                <TextBlock Text="Encrypted local history with sensitive data auto-masking (API keys, cards) and quick text transforms."
-                           Style="{StaticResource BodyTextBlockStyle}" Opacity="0.7"/>
+                <TextBlock Text="Text you copy in any program is listed here. It stays in memory, is gone when WinForge closes, and skips what password managers mark as private."
+                           Style="{StaticResource BodyTextBlockStyle}" Opacity="0.7" TextWrapping="Wrap"/>
             </StackPanel>
 
-            <Button Grid.Column="1" VerticalAlignment="Center" Command="{x:Bind ViewModel.ClearHistoryCommand}">
-                <StackPanel Orientation="Horizontal" Spacing="6">
-                    <FontIcon Glyph="&#xE74D;" FontSize="14"/>
-                    <TextBlock Text="Clear Unpinned History"/>
-                </StackPanel>
-            </Button>
+            <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="16" VerticalAlignment="Center" Margin="16,0,0,0">
+                <ToggleSwitch IsOn="{x:Bind ViewModel.IsRecording, Mode=TwoWay}" OnContent="Recording" OffContent="Not recording"
+                              AutomationProperties.Name="Record copied text"/>
+                <Button Command="{x:Bind ViewModel.ClearHistoryCommand}" VerticalAlignment="Center">
+                    <StackPanel Orientation="Horizontal" Spacing="6">
+                        <FontIcon Glyph="&#xE74D;" FontSize="14"/>
+                        <TextBlock Text="Clear Unpinned History"/>
+                    </StackPanel>
+                </Button>
+            </StackPanel>
         </Grid>
 
         <!-- Text Transformation Tool Card -->
@@ -95,6 +99,7 @@
                                     <ColumnDefinition Width="Auto"/>
                                     <ColumnDefinition Width="Auto"/>
                                     <ColumnDefinition Width="Auto"/>
+                                    <ColumnDefinition Width="Auto"/>
                                 </Grid.ColumnDefinitions>
 
                                 <FontIcon Grid.Column="0" Glyph="&#xE8C8;" FontSize="16" VerticalAlignment="Center" Foreground="{ThemeResource AccentTextFillColorPrimaryBrush}"/>
@@ -109,18 +114,24 @@
                                     </StackPanel>
                                 </StackPanel>
 
+                                <!-- Copy again -->
+                                <Button Grid.Column="2" VerticalAlignment="Center" Click="CopyItem_Click" ToolTipService.ToolTip="Copy"
+                                        AutomationProperties.Name="Copy">
+                                    <FontIcon Glyph="&#xE8C8;" FontSize="12"/>
+                                </Button>
+
                                 <!-- Mask Toggle (Eye button) -->
-                                <Button Grid.Column="2" VerticalAlignment="Center" Click="ToggleMask_Click" ToolTipService.ToolTip="Toggle Masking">
+                                <Button Grid.Column="3" VerticalAlignment="Center" Click="ToggleMask_Click" ToolTipService.ToolTip="Toggle Masking">
                                     <FontIcon Glyph="&#xE7B3;" FontSize="12"/>
                                 </Button>
 
                                 <!-- Pin Toggle -->
-                                <Button Grid.Column="3" VerticalAlignment="Center" Click="TogglePin_Click" ToolTipService.ToolTip="Pin Snippet">
+                                <Button Grid.Column="4" VerticalAlignment="Center" Click="TogglePin_Click" ToolTipService.ToolTip="Pin Snippet">
                                     <FontIcon Glyph="&#xE718;" FontSize="12"/>
                                 </Button>
 
                                 <!-- Delete -->
-                                <Button Grid.Column="4" VerticalAlignment="Center" Click="DeleteItem_Click" ToolTipService.ToolTip="Delete Item">
+                                <Button Grid.Column="5" VerticalAlignment="Center" Click="DeleteItem_Click" ToolTipService.ToolTip="Delete Item">
                                     <FontIcon Glyph="&#xE74D;" FontSize="12"/>
                                 </Button>
                             </Grid>

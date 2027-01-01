@@ -116,11 +116,10 @@
                             <FontIcon Glyph="&#xE7FC;" HorizontalAlignment="Right" FontSize="14" Opacity="0.6" />
                         </Grid>
                         <StackPanel Orientation="Horizontal" VerticalAlignment="Bottom" Spacing="4">
-                            <TextBlock Text="{x:Bind ViewModel.GpuPercent, Mode=OneWay}" FontSize="28" FontWeight="SemiBold" />
-                            <TextBlock Text="%" FontSize="16" FontWeight="Medium" Margin="0,0,0,3" VerticalAlignment="Bottom" Opacity="0.7" />
+                            <TextBlock Text="{x:Bind ViewModel.GpuText, Mode=OneWay}" FontSize="28" FontWeight="SemiBold" />
                         </StackPanel>
                         <ProgressBar Value="{x:Bind ViewModel.GpuPercent, Mode=OneWay}" Maximum="100" Height="6" CornerRadius="3" />
-                        <TextBlock Text="DirectX Hardware 3D" FontSize="11" Opacity="0.6" />
+                        <TextBlock Text="{x:Bind ViewModel.GpuDetailText, Mode=OneWay}" FontSize="11" Opacity="0.6" />
                     </StackPanel>
                 </Border>
 

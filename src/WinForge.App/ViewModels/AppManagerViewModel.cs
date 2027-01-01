@@ -1,6 +1,7 @@
 using System.Collections.ObjectModel;
 using CommunityToolkit.Mvvm.ComponentModel;
 using CommunityToolkit.Mvvm.Input;
+using WinForge.App.Services;
 using WinForge.Common.Enums;
 using WinForge.Common.Models;
 using WinForge.Core.Applications;
@@ -12,12 +13,14 @@ public partial class AppManagerViewModel : ObservableObject
 {
     private readonly IAppManagerService _appService;
     private readonly IAuditRepository _auditRepository;
+    private readonly IConfirmationService _confirmation;
     private List<InstalledAppItem> _allApps = new();
 
-    public AppManagerViewModel(IAppManagerService appService, IAuditRepository auditRepository)
+    public AppManagerViewModel(IAppManagerService appService, IAuditRepository auditRepository, IConfirmationService confirmation)
     {
         _appService = appService;
         _auditRepository = auditRepository;
+        _confirmation = confirmation;
     }
 
     [ObservableProperty]
@@ -102,6 +105,12 @@ public partial class AppManagerViewModel : ObservableObject
 
         try
         {
+            if (await _appService.IsInstalledAsync(SelectedApp))
+            {
+                StatusMessage = $"'{SelectedApp.DisplayName}' is still installed, so its files are in use. Uninstall it first, then scan for leftovers.";
+                return;
+            }
+
             var items = await _appService.ScanLeftoversAsync(SelectedApp);
             Leftovers.Clear();
             foreach (var item in items) Leftovers.Add(item);
@@ -126,26 +135,43 @@ public partial class AppManagerViewModel : ObservableObject
     {
         if (Leftovers.Count == 0 || SelectedApp == null) return;
 
+        var app = SelectedApp;
+        var items = Leftovers.ToList();
+        var confirmed = await _confirmation.ConfirmAsync(new ActionPreview
+        {
+            Title = $"Remove leftovers of {app.DisplayName}?",
+            Explanation = "These folders and registry keys will be removed. They may contain the app's settings and saved data.",
+            Risk = ActionRisk.Dangerous,
+            AffectedItems = items.Select(i => string.IsNullOrEmpty(i.FormattedSize) ? i.Path : $"{i.Path} ({i.FormattedSize})").ToList(),
+            Warnings = new[] { "Folders go to the Recycle Bin. Registry keys are backed up to a file first." }
+        }, "Remove");
+        if (!confirmed)
+        {
+            StatusMessage = "Cancelled. Nothing was removed.";
+            return;
+        }
+
         IsBusy = true;
-        StatusMessage = "Purging residual leftover files to Recycle Bin...";
+        StatusMessage = "Removing leftovers...";
 
         try
         {
-            var result = await _appService.PurgeLeftoversAsync(Leftovers.ToList());
-            StatusMessage = result.Message;
+            var result = await _appService.PurgeLeftoversAsync(items);
 
             await _auditRepository.InsertAsync(new AuditEntry
             {
                 ModuleId = "app_manager",
                 ActionId = "purge_leftovers",
-                Target = SelectedApp.DisplayName,
+                Target = app.DisplayName,
                 DetailsJson = $"{{\"purged\": {result.AffectedCount}}}",
                 RiskLevel = ActionRisk.Review,
-                Status = "Success"
+                Status = result.Success ? "Success" : "Failed"
             });
 
             Leftovers.Clear();
-            HasLeftovers = false;
+            foreach (var item in await _appService.ScanLeftoversAsync(app)) Leftovers.Add(item);
+            HasLeftovers = Leftovers.Count > 0;
+            StatusMessage = result.Message;
         }
         catch (Exception ex)
         {
@@ -162,7 +188,21 @@ public partial class AppManagerViewModel : ObservableObject
     {
         if (SelectedApp == null) return;
 
-        var result = await _appService.RunUninstallAsync(SelectedApp);
+        var app = SelectedApp;
+        var confirmed = await _confirmation.ConfirmAsync(new ActionPreview
+        {
+            Title = $"Uninstall {app.DisplayName}?",
+            Explanation = "This starts the app's own uninstaller. Some uninstallers begin removing files immediately.",
+            Risk = ActionRisk.Dangerous,
+            IsReversible = false
+        }, "Uninstall");
+        if (!confirmed)
+        {
+            StatusMessage = "Cancelled.";
+            return;
+        }
+
+        var result = await _appService.RunUninstallAsync(app);
         StatusMessage = result.Success ? result.Message : result.ErrorMessage ?? "Uninstall failed.";
 
         if (result.Success)
@@ -171,7 +211,7 @@ public partial class AppManagerViewModel : ObservableObject
             {
                 ModuleId = "app_manager",
                 ActionId = "run_uninstall",
-                Target = SelectedApp.DisplayName,
+                Target = app.DisplayName,
                 DetailsJson = "{}",
                 RiskLevel = ActionRisk.Dangerous,
                 Status = "Success"

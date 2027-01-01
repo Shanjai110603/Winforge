@@ -85,11 +85,11 @@
 
                 <StackPanel Grid.Column="1" Spacing="2" VerticalAlignment="Center">
                     <TextBlock Text="Residual Application Leftovers Discovered" FontWeight="Bold"/>
-                    <TextBlock Text="Orphaned AppData folders and vendor registry keys can be safely moved to Recycle Bin." Opacity="0.8"/>
+                    <TextBlock Text="Review the folders and registry keys this app left behind. You see the full list before anything is removed." Opacity="0.8"/>
                 </StackPanel>
 
                 <Button Grid.Column="2" Style="{StaticResource AccentButtonStyle}" VerticalAlignment="Center"
-                        Content="Purge Leftovers to Recycle Bin"
+                        Content="Review and Remove..."
                         Command="{x:Bind ViewModel.PurgeLeftoversCommand}"/>
             </Grid>
         </Border>

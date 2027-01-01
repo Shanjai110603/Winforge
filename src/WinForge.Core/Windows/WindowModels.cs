@@ -54,6 +54,7 @@ public record CapturedWindowItem
     public bool IsMaximized { get; init; }
     public bool IsAlwaysOnTop { get; set; }
 
+    public string PinLabel => IsAlwaysOnTop ? "Unpin" : "Keep on top";
     public string DisplayName => string.IsNullOrWhiteSpace(Title) ? ProcessName : Title;
 }
 
@@ -64,6 +65,6 @@ public record WorkspaceSnapshot
     public DateTime CreatedAt { get; init; } = DateTime.UtcNow;
     public List<CapturedWindowItem> Windows { get; init; } = new();
 
-    public string FormattedDate => CreatedAt.ToString("yyyy-MM-dd HH:mm");
+    public string FormattedDate => CreatedAt.ToLocalTime().ToString("yyyy-MM-dd HH:mm");
     public int WindowCount => Windows.Count;
 }

@@ -4,7 +4,7 @@
 #define MyAppName "WinForge PowerTools"
 #define MyAppVersion "1.0.0"
 #define MyAppPublisher "WinForge Open Source Team"
-#define MyAppURL "https://github.com/winforge/winforge"
+#define MyAppURL "https://github.com/shanjai110603/winforge"
 #define MyAppExeName "WinForge.App.exe"
 
 [Setup]
@@ -47,7 +47,7 @@ Name: "english"; MessagesFile: "compiler:Default.isl"
 
 [Tasks]
 Name: "desktopicon"; Description: "{cm:CreateDesktopIcon}"; GroupDescription: "{cm:AdditionalIcons}"; Flags: unchecked
-Name: "startup"; Description: "Launch WinForge on Windows Startup (optimized delayed start)"; GroupDescription: "System Integration:"; Flags: unchecked
+Name: "startup"; Description: "Start WinForge in the background with Windows"; GroupDescription: "System Integration:"; Flags: unchecked
 
 [Files]
 ; Distribute all files packaged in the portable directory
@@ -57,9 +57,21 @@ Source: "..\dist\WinForge-Portable-win-x64\*"; DestDir: "{app}"; Flags: ignoreve
 Name: "{group}\{#MyAppName}"; Filename: "{app}\{#MyAppExeName}"
 Name: "{group}\{cm:UninstallProgram,{#MyAppName}}"; Filename: "{uninstallexe}"
 Name: "{autodesktop}\{#MyAppName}"; Filename: "{app}\{#MyAppExeName}"; Tasks: desktopicon
-Name: "{userstartup}\{#MyAppName}"; Filename: "{app}\{#MyAppExeName}"; Parameters: "--startup-delayed"; Tasks: startup
+
+[InstallDelete]
+; Earlier versions started from here, where the app's own setting could not turn it off
+Type: files; Name: "{userstartup}\{#MyAppName}.lnk"
 
 [Registry]
+; The same entry as "Start with Windows" in the app's settings, so either can change it
+Root: HKCU; Subkey: "Software\Microsoft\Windows\CurrentVersion\Run"; ValueType: string; ValueName: "WinForge"; ValueData: """{app}\{#MyAppExeName}"" --minimized"; Tasks: startup
+; Written by the app's settings. Without the app they would only give errors.
+Root: HKCU; Subkey: "Software\Microsoft\Windows\CurrentVersion\Run"; ValueType: none; ValueName: "WinForge"; Flags: uninsdeletevalue dontcreatekey
+Root: HKCU; Subkey: "Software\Classes\*\shell\WinForge"; ValueType: none; Flags: uninsdeletekey dontcreatekey
+Root: HKCU; Subkey: "Software\Classes\*\shell\WinForgeHash"; ValueType: none; Flags: uninsdeletekey dontcreatekey
+Root: HKCU; Subkey: "Software\Classes\Directory\shell\WinForge"; ValueType: none; Flags: uninsdeletekey dontcreatekey
+Root: HKCU; Subkey: "Software\Classes\Directory\shell\WinForgeRename"; ValueType: none; Flags: uninsdeletekey dontcreatekey
+Root: HKCU; Subkey: "Software\Classes\Directory\Background\shell\WinForge"; ValueType: none; Flags: uninsdeletekey dontcreatekey
 ; Register WinForge in Windows Run dialog (Win+R > winforge)
 Root: HKA; Subkey: "Software\Microsoft\Windows\CurrentVersion\App Paths\{#MyAppExeName}"; ValueType: string; ValueName: ""; ValueData: "{app}\{#MyAppExeName}"; Flags: uninsdeletekey
 Root: HKA; Subkey: "Software\Microsoft\Windows\CurrentVersion\App Paths\winforge.exe"; ValueType: string; ValueName: ""; ValueData: "{app}\{#MyAppExeName}"; Flags: uninsdeletekey

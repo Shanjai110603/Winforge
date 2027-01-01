@@ -705,6 +705,7 @@ public partial class InputStudioViewModel : ObservableObject
 
         var result = await _inputService.AddRemapRuleAsync(rule);
         StatusMessage = result.Message;
+        if (!result.Success) return;
 
         NewTriggerKey = string.Empty;
         NewTargetAction = string.Empty;
@@ -733,6 +734,9 @@ public partial class InputStudioViewModel : ObservableObject
         RefreshRules();
     }
 
+    public async Task SetRuleEnabledAsync(string id, bool isEnabled) =>
+        StatusMessage = (await _inputService.SetRuleEnabledAsync(id, isEnabled)).Message;
+
     [RelayCommand]
     public async Task AddChordAsync()
     {
@@ -744,8 +748,8 @@ public partial class InputStudioViewModel : ObservableObject
 
         var chord = new KeyChordItem
         {
-            Key1 = NewChordKey1.Trim().ToUpperInvariant(),
-            Key2 = NewChordKey2.Trim().ToUpperInvariant(),
+            Key1 = NewChordKey1.Trim(),
+            Key2 = NewChordKey2.Trim(),
             ActionDescription = NewChordAction.Trim(),
             MaxDelayMs = 45,
             IsEnabled = true
@@ -753,6 +757,7 @@ public partial class InputStudioViewModel : ObservableObject
 
         var result = await _inputService.AddChordAsync(chord);
         StatusMessage = result.Message;
+        if (!result.Success) return;
 
         NewChordKey1 = string.Empty;
         NewChordKey2 = string.Empty;

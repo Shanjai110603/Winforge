@@ -202,30 +202,52 @@ public class AudioStudioTests
     private readonly AudioStudioService _service = new();
 
     [Fact]
-    public void GetDevices_ReturnsHardwareOrFallbackEndpoints()
+    public void GetDevices_ListsRealDevicesWithOneDefaultPerDirection()
     {
-        var devices = _service.GetDevices();
-        Assert.NotEmpty(devices);
-        Assert.Contains(devices, d => d.Flow == AudioDeviceFlow.Playback);
+        // A PC without sound hardware has none, and none may be invented.
+        foreach (var flow in _service.GetDevices().GroupBy(d => d.Flow))
+        {
+            Assert.Single(flow, d => d.IsDefault);
+            Assert.All(flow, d => Assert.NotEmpty(d.Name));
+        }
     }
 
     [Fact]
-    public void GetActiveSessions_IncludesSystemSoundsAndEnforcesVolumeBounds()
+    public void Sessions_ReallyChangeVolumeAndMute()
     {
-        var sessions = _service.GetActiveSessions();
-        Assert.NotEmpty(sessions);
+        foreach (var before in _service.GetActiveSessions().Take(1))
+        {
+            try
+            {
+                Assert.True(_service.SetSessionVolume(before.ProcessId, 37).Success);
+                Assert.True(_service.SetSessionMute(before.ProcessId, !before.IsMuted).Success);
+                var after = _service.GetActiveSessions().First(s => s.ProcessId == before.ProcessId);
+                Assert.Equal(37, after.VolumePercent);
+                Assert.NotEqual(before.IsMuted, after.IsMuted);
+            }
+            finally
+            {
+                _service.SetSessionVolume(before.ProcessId, (int)before.VolumePercent);
+                _service.SetSessionMute(before.ProcessId, before.IsMuted);
+            }
+        }
+    }
 
-        var system = sessions.First(s => s.ProcessId == 0);
-        Assert.Equal("System Sounds", system.ProcessName);
+    [Fact]
+    public void ProgramWithoutSound_IsNotReportedAsChanged() => Assert.False(_service.SetSessionVolume(-5, 50).Success);
 
-        // Volume clamping test
-        var volRes = _service.SetSessionVolume(0, 150);
-        Assert.True(volRes.Success);
-        Assert.Equal(100, system.VolumePercent);
-
-        var muteRes = _service.ToggleSessionMute(0);
-        Assert.True(muteRes.Success);
-        Assert.True(system.IsMuted);
+    [Fact]
+    public void SessionItem_TellsThePageWhenTheVolumeChanges()
+    {
+        var item = new AudioSessionItem { VolumePercent = 20 };
+        var changed = new List<string?>();
+        item.PropertyChanged += (_, e) => changed.Add(e.PropertyName);
+        item.VolumePercent = 60;
+        item.IsMuted = true;
+        Assert.Equal("60%", item.FormattedVolume);
+        Assert.Equal("Unmute", item.MuteLabel);
+        Assert.Contains(nameof(item.FormattedVolume), changed);
+        Assert.Contains(nameof(item.MuteLabel), changed);
     }
 }
 

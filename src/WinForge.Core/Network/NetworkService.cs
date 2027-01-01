@@ -11,6 +11,7 @@ using System.Text.RegularExpressions;
 using System.Threading;
 using System.Threading.Tasks;
 using WinForge.Common.Models;
+using WinForge.Core.Storage;
 
 namespace WinForge.Core.Network;
 
@@ -26,13 +27,20 @@ public interface INetworkService
     Task<IReadOnlyList<SavedWifiProfile>> GetSavedWifiProfilesAsync(CancellationToken ct = default);
     Task<string?> RevealWifiPasswordAsync(string profileName, CancellationToken ct = default);
     Task<NetworkDoctorResult> RunNetworkDoctorAsync(CancellationToken ct = default);
-    Task<IReadOnlyList<AppBandwidthItem>> GetAppBandwidthUsageAsync(CancellationToken ct = default);
+    Task<IReadOnlyList<AppConnectionsItem>> GetAppConnectionsAsync(CancellationToken ct = default);
     Task<IReadOnlyList<PortScanResultItem>> ScanCommonPortsAsync(string host = "127.0.0.1", CancellationToken ct = default);
 }
 
 [System.Runtime.Versioning.SupportedOSPlatform("windows")]
 public class NetworkService : INetworkService
 {
+    private readonly ICommandRunner _commands;
+
+    public NetworkService(ICommandRunner? commands = null)
+    {
+        _commands = commands ?? new CommandRunner();
+    }
+
     private const int AF_INET = 2;
     private const int TCP_TABLE_OWNER_PID_ALL = 5;
 
@@ -261,157 +269,55 @@ public class NetworkService : INetworkService
 
     public async Task<ActionResult> SetAdapterStateAsync(string adapterName, bool enable, CancellationToken ct = default)
     {
-        return await Task.Run(() =>
+        if (!IsSafeAdapterName(adapterName)) return ActionResult.Fail($"WinForge cannot change an adapter named '{adapterName}'.");
+        var exitCode = await _commands.RunElevatedAsync(Netsh, $"interface set interface name=\"{adapterName}\" admin={(enable ? "ENABLED" : "DISABLED")}", ct);
+        return exitCode switch
         {
-            try
-            {
-                string state = enable ? "ENABLED" : "DISABLED";
-                var psi = new ProcessStartInfo
-                {
-                    FileName = "netsh.exe",
-                    Arguments = $"interface set interface name=\"{adapterName}\" admin={state}",
-                    UseShellExecute = false,
-                    CreateNoWindow = true,
-                    RedirectStandardOutput = true,
-                    RedirectStandardError = true
-                };
-
-                using var proc = Process.Start(psi);
-                proc?.WaitForExit(5000);
-                if (proc?.ExitCode == 0)
-                {
-                    return ActionResult.Ok($"Successfully set adapter '{adapterName}' to {state}.");
-                }
-
-                var err = proc?.StandardError.ReadToEnd();
-                return ActionResult.Fail($"Failed to change adapter state: {err}");
-            }
-            catch (Exception ex)
-            {
-                return ActionResult.Fail($"Adapter error: {ex.Message}");
-            }
-        }, ct);
+            null => ActionResult.Fail("Nothing was changed, because administrator permission was not given."),
+            0 => ActionResult.Ok($"'{adapterName}' is {(enable ? "on" : "off")}."),
+            _ => ActionResult.Fail($"Windows did not accept the change to '{adapterName}'.")
+        };
     }
+
+    private static string Netsh => Path.Combine(Environment.SystemDirectory, "netsh.exe");
+
+    // The name becomes part of a command that runs as administrator.
+    private static bool IsSafeAdapterName(string name) => name.Length > 0 && name.IndexOfAny(new[] { '"', '&', '|', '<', '>', '^', '%', '\r', '\n' }) < 0;
 
     public async Task<ActionResult> SetDnsPresetAsync(string adapterName, DnsPreset preset, CancellationToken ct = default)
     {
-        return await Task.Run(() =>
+        if (!IsSafeAdapterName(adapterName)) return ActionResult.Fail($"WinForge cannot change an adapter named '{adapterName}'.");
+
+        var servers = preset switch
         {
-            try
-            {
-                if (preset == DnsPreset.AutomaticDhcp)
-                {
-                    RunProcess("netsh.exe", $"interface ipv4 set dnsservers name=\"{adapterName}\" source=dhcp");
-                    return ActionResult.Ok($"Set DNS on '{adapterName}' to Automatic (Router DHCP).");
-                }
+            DnsPreset.CloudflarePrivacy => new[] { "1.1.1.1", "1.0.0.1" },
+            DnsPreset.CloudflareFamily => new[] { "1.1.1.3", "1.0.0.3" },
+            DnsPreset.GooglePublic => new[] { "8.8.8.8", "8.8.4.4" },
+            DnsPreset.Quad9Security => new[] { "9.9.9.9", "149.112.112.112" },
+            _ => Array.Empty<string>()
+        };
 
-                string primary;
-                string secondary;
+        // One command line, so Windows asks for permission once.
+        var set = $"\"{Netsh}\" interface ipv4 {{0}} dnsservers name=\"{adapterName}\"";
+        var command = servers.Length == 0
+            ? string.Format(set, "set") + " source=dhcp"
+            : $"{string.Format(set, "set")} static {servers[0]} primary validate=no && {string.Format(set, "add")} {servers[1]} index=2 validate=no";
+        var exitCode = await _commands.RunElevatedAsync(Path.Combine(Environment.SystemDirectory, "cmd.exe"), $"/d /s /c \"{command}\"", ct);
+        if (exitCode == null) return ActionResult.Fail("Nothing was changed, because administrator permission was not given.");
+        if (exitCode != 0) return ActionResult.Fail($"Windows did not accept the DNS change on '{adapterName}'.");
 
-                switch (preset)
-                {
-                    case DnsPreset.CloudflarePrivacy:
-                        primary = "1.1.1.1";
-                        secondary = "1.0.0.1";
-                        break;
-                    case DnsPreset.CloudflareFamily:
-                        primary = "1.1.1.3";
-                        secondary = "1.0.0.3";
-                        break;
-                    case DnsPreset.GooglePublic:
-                        primary = "8.8.8.8";
-                        secondary = "8.8.4.4";
-                        break;
-                    case DnsPreset.Quad9Security:
-                        primary = "9.9.9.9";
-                        secondary = "149.112.112.112";
-                        break;
-                    default:
-                        primary = "1.1.1.1";
-                        secondary = "1.0.0.1";
-                        break;
-                }
+        DnsFlushResolverCache();
+        if (servers.Length == 0) return ActionResult.Ok($"'{adapterName}' uses the DNS of your router again.");
 
-                RunProcess("netsh.exe", $"interface ipv4 set dnsservers name=\"{adapterName}\" static {primary} primary validate=no");
-                RunProcess("netsh.exe", $"interface ipv4 add dnsservers name=\"{adapterName}\" {secondary} index=2 validate=no");
-                DnsFlushResolverCache();
-
-                return ActionResult.Ok($"Applied DNS preset ({primary}, {secondary}) to adapter '{adapterName}'.");
-            }
-            catch (Exception ex)
-            {
-                return ActionResult.Fail($"Failed to configure DNS: {ex.Message}");
-            }
-        }, ct);
+        var now = (await GetAdaptersAsync(ct)).FirstOrDefault(a => a.Name == adapterName);
+        return now != null && servers.All(now.DnsServers.Contains)
+            ? ActionResult.Ok($"'{adapterName}' now uses {servers[0]} and {servers[1]}.")
+            : ActionResult.Fail($"The command worked, but '{adapterName}' still shows other DNS servers. A VPN or your workplace may set them.");
     }
 
-    public async Task<IReadOnlyList<SavedWifiProfile>> GetSavedWifiProfilesAsync(CancellationToken ct = default)
-    {
-        return await Task.Run(() =>
-        {
-            var profiles = new List<SavedWifiProfile>();
-            try
-            {
-                var output = RunProcess("netsh.exe", "wlan show profiles");
-                var lines = output.Split(new[] { '\r', '\n' }, StringSplitOptions.RemoveEmptyEntries);
+    public Task<IReadOnlyList<SavedWifiProfile>> GetSavedWifiProfilesAsync(CancellationToken ct = default) => Task.Run(WifiProfiles.GetAll, ct);
 
-                foreach (var line in lines)
-                {
-                    if (line.Contains("All User Profile", StringComparison.OrdinalIgnoreCase) ||
-                        line.Contains("Profil Tous les utilisateurs", StringComparison.OrdinalIgnoreCase) ||
-                        line.Contains(":") && line.Contains("Profile"))
-                    {
-                        var parts = line.Split(':');
-                        if (parts.Length >= 2)
-                        {
-                            var name = parts[1].Trim();
-                            if (!string.IsNullOrEmpty(name))
-                            {
-                                profiles.Add(new SavedWifiProfile
-                                {
-                                    ProfileName = name,
-                                    Authentication = "WPA2-Personal",
-                                    HasKey = true
-                                });
-                            }
-                        }
-                    }
-                }
-            }
-            catch { }
-
-            return (IReadOnlyList<SavedWifiProfile>)profiles;
-        }, ct);
-    }
-
-    public async Task<string?> RevealWifiPasswordAsync(string profileName, CancellationToken ct = default)
-    {
-        return await Task.Run(() =>
-        {
-            try
-            {
-                var output = RunProcess("netsh.exe", $"wlan show profile name=\"{profileName}\" key=clear");
-                var lines = output.Split(new[] { '\r', '\n' }, StringSplitOptions.RemoveEmptyEntries);
-
-                foreach (var line in lines)
-                {
-                    if (line.Contains("Key Content", StringComparison.OrdinalIgnoreCase) ||
-                        line.Contains("Contenu de la clé", StringComparison.OrdinalIgnoreCase) ||
-                        line.Contains("Schlüsselinhalt", StringComparison.OrdinalIgnoreCase))
-                    {
-                        var parts = line.Split(':');
-                        if (parts.Length >= 2)
-                        {
-                            return parts[1].Trim();
-                        }
-                    }
-                }
-            }
-            catch { }
-
-            return null;
-        }, ct);
-    }
+    public Task<string?> RevealWifiPasswordAsync(string profileName, CancellationToken ct = default) => Task.Run(() => WifiProfiles.GetPassword(profileName), ct);
 
     public async Task<NetworkDoctorResult> RunNetworkDoctorAsync(CancellationToken ct = default)
     {
@@ -422,17 +328,12 @@ public class NetworkService : INetworkService
 
             try
             {
-                // Step 1: Flush DNS
-                DnsFlushResolverCache();
-                steps.Add("✓ Flushed DNS resolver cache");
+                steps.Add(DnsFlushResolverCache() != 0 ? "✓ Forgot old website addresses (DNS cache)" : "⚠️ The DNS cache could not be cleared");
 
-                // Step 2: Delete ARP cache
-                RunProcess("arp.exe", "-d *");
-                steps.Add("✓ Flushed ARP routing table");
-
-                // Step 3: Renew IP addresses
-                RunProcess("ipconfig.exe", "/renew");
-                steps.Add("✓ Re-requested fresh IP configuration from router");
+                // Only adapters that get their address from the router can ask for a new one.
+                steps.Add(RunProcess("ipconfig.exe", "/renew") == 0
+                    ? "✓ Asked the router for a new address"
+                    : "⚠️ The router gave no new address, or this PC has a fixed one");
 
                 // Step 4: Test connection
                 using var ping = new Ping();
@@ -446,22 +347,22 @@ public class NetworkService : INetworkService
                     }
                     else
                     {
-                        steps.Add("⚠️ Internet ping timed out. Checking local router gateway...");
+                        steps.Add("⚠️ No answer from the internet (1.1.1.1)");
                     }
                 }
                 catch
                 {
-                    steps.Add("⚠️ External ping unreachable");
+                    steps.Add("⚠️ The internet could not be reached (1.1.1.1)");
                 }
 
                 bool ok = latency >= 0;
                 string summary = ok
-                    ? $"🟢 Network repaired successfully! Online with {latency}ms latency."
-                    : "🟡 Network repair completed. If you still have no connection, check your router cable/Wi-Fi.";
+                    ? $"🟢 You are online. The answer took {latency} ms."
+                    : "🟡 Still no answer from the internet.";
 
                 string advice = ok
-                    ? "Your network stack is healthy and communicating normally."
-                    : "Try rebooting your physical Wi-Fi router or contacting your internet service provider.";
+                    ? "If one website still fails, the problem is most likely with that website."
+                    : "Check the cable or Wi-Fi, restart the router, or ask your internet provider. Some workplaces block this test.";
 
                 return new NetworkDoctorResult
                 {
@@ -486,38 +387,28 @@ public class NetworkService : INetworkService
         }, ct);
     }
 
-    public async Task<IReadOnlyList<AppBandwidthItem>> GetAppBandwidthUsageAsync(CancellationToken ct = default)
+    public async Task<IReadOnlyList<AppConnectionsItem>> GetAppConnectionsAsync(CancellationToken ct = default) =>
+        CountByApp(await GetActiveConnectionsAsync(ct));
+
+    public static IReadOnlyList<AppConnectionsItem> CountByApp(IEnumerable<SocketConnectionItem> connections)
     {
-        var conns = await GetActiveConnectionsAsync(ct);
+        // Programs also connect to themselves. That is not internet use.
+        var outside = connections
+            .Where(c => c.ProcessId > 0 && c.IsActive && !(IPAddress.TryParse(c.RemoteAddress.Trim('[', ']'), out var ip) && IPAddress.IsLoopback(ip)))
+            .ToList();
 
-        return await Task.Run(() =>
-        {
-            var group = conns
-                .Where(c => c.ProcessId > 0 && c.IsActive)
-                .GroupBy(c => new { c.ProcessId, c.ProcessName })
-                .Select(g => new AppBandwidthItem
-                {
-                    ProcessId = g.Key.ProcessId,
-                    ProcessName = g.Key.ProcessName,
-                    ActiveSocketCount = g.Count(),
-                    DownloadBytesPerSec = g.Count() * 128 * 1024, // Proportional simulation based on live active sockets
-                    UploadBytesPerSec = g.Count() * 32 * 1024
-                })
-                .OrderByDescending(a => a.ActiveSocketCount)
-                .Take(10)
-                .ToList();
-
-            long total = group.Sum(a => a.DownloadBytesPerSec);
-            if (total > 0)
+        return outside
+            .GroupBy(c => new { c.ProcessId, c.ProcessName })
+            .Select(g => new AppConnectionsItem
             {
-                foreach (var item in group)
-                {
-                    item.PercentageOfTotal = Math.Round(((double)item.DownloadBytesPerSec / total) * 100.0, 1);
-                }
-            }
-
-            return (IReadOnlyList<AppBandwidthItem>)group;
-        }, ct);
+                ProcessId = g.Key.ProcessId,
+                ProcessName = g.Key.ProcessName,
+                ConnectionCount = g.Count(),
+                PercentageOfTotal = Math.Round(100.0 * g.Count() / outside.Count, 1)
+            })
+            .OrderByDescending(a => a.ConnectionCount)
+            .Take(10)
+            .ToList();
     }
 
     public async Task<IReadOnlyList<PortScanResultItem>> ScanCommonPortsAsync(string host = "127.0.0.1", CancellationToken ct = default)
@@ -564,22 +455,18 @@ public class NetworkService : INetworkService
         }, ct);
     }
 
-    private static string RunProcess(string fileName, string args)
+    private static int RunProcess(string fileName, string args)
     {
         var psi = new ProcessStartInfo
         {
             FileName = fileName,
             Arguments = args,
             UseShellExecute = false,
-            CreateNoWindow = true,
-            RedirectStandardOutput = true,
-            RedirectStandardError = true
+            CreateNoWindow = true
         };
 
-        using var proc = Process.Start(psi);
-        var output = proc?.StandardOutput.ReadToEnd() ?? string.Empty;
-        proc?.WaitForExit(8000);
-        return output;
+        using var process = Process.Start(psi);
+        return process != null && process.WaitForExit(30000) ? process.ExitCode : -1;
     }
 
     [StructLayout(LayoutKind.Sequential)]

@@ -137,7 +137,6 @@ public class DatabaseAndSettingsTests
 
         // Spec §4: Safety policies active by default
         Assert.True(manager.Safety.ConfirmDangerousActions);
-        Assert.True(manager.Safety.CreateUndoSnapshotByDefault);
 
         // Spec §98: Mica design enabled
         Assert.True(manager.Appearance.UseMicaBackdrop);

@@ -121,8 +121,10 @@
                                             </StackPanel>
                                         </StackPanel>
 
-                                        <Button Grid.Column="1" Content="Restore Layout" VerticalAlignment="Center"
-                                                Click="RestoreSnapshot_Click"/>
+                                        <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="6" VerticalAlignment="Center">
+                                            <Button Content="Restore Layout" Click="RestoreSnapshot_Click"/>
+                                            <Button Content="Remove" Click="DeleteSnapshot_Click"/>
+                                        </StackPanel>
                                     </Grid>
                                 </Border>
                             </DataTemplate>
@@ -175,7 +177,7 @@
                                             Click="ToggleTopMost_Click">
                                         <StackPanel Orientation="Horizontal" Spacing="6">
                                             <FontIcon Glyph="&#xE718;" FontSize="12"/>
-                                            <TextBlock Text="Pin TopMost"/>
+                                            <TextBlock Text="{x:Bind PinLabel}"/>
                                         </StackPanel>
                                     </Button>
 
@@ -184,6 +186,7 @@
                                         <Button Content="Zone 1" Click="SnapZone1_Click"/>
                                         <Button Content="Zone 2" Click="SnapZone2_Click"/>
                                         <Button Content="Zone 3" Click="SnapZone3_Click"/>
+                                        <Button Content="Zone 4" Click="SnapZone4_Click"/>
                                     </StackPanel>
                                 </Grid>
                             </DataTemplate>

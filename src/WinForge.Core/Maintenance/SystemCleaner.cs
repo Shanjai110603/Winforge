@@ -3,7 +3,9 @@ using System.Text.Json;
 using WinForge.Common.Enums;
 using WinForge.Common.IPC;
 using WinForge.Common.Models;
+using WinForge.Common.Utilities;
 using WinForge.Core.IPC;
+using WinForge.Core.Safety;
 
 namespace WinForge.Core.Maintenance;
 
@@ -19,6 +21,12 @@ public class JunkCategoryItem
     public int FileCount { get; set; }
     public long SizeBytes { get; set; }
     public bool IsSelected { get; set; } = true;
+
+    /// <summary>File name patterns to clean. Empty means every file.</summary>
+    public List<string> FilePatterns { get; init; } = new();
+
+    /// <summary>Folders Windows would not let us read, so their contents are not counted.</summary>
+    public int InaccessibleFolders { get; set; }
 
     public string FormattedSize => FormatBytes(SizeBytes);
 
@@ -41,6 +49,25 @@ public class SystemCleanResult
     public int TotalFilesDeleted { get; set; }
     public long TotalBytesReclaimed { get; set; }
     public int FailedFilesCount { get; set; }
+    public int InaccessibleFolders { get; set; }
+    public int EmptyFoldersRemoved { get; set; }
+    public List<string> Errors { get; set; } = new();
+
+    public bool RemovedAnything => TotalFilesDeleted > 0 || EmptyFoldersRemoved > 0;
+
+    public string Summary
+    {
+        get
+        {
+            var text = RemovedAnything
+                ? $"Permanently deleted {TotalFilesDeleted:N0} files and {EmptyFoldersRemoved:N0} empty folders, freeing {FormattedBytesReclaimed}."
+                : "Nothing was deleted.";
+            if (FailedFilesCount > 0) text += $" {FailedFilesCount:N0} files were in use or need administrator rights.";
+            if (InaccessibleFolders > 0) text += $" {InaccessibleFolders:N0} folders could not be opened.";
+            if (Errors.Count > 0) text += " " + string.Join(" ", Errors);
+            return text;
+        }
+    }
     public List<string> CleanedCategories { get; set; } = new();
 
     public string FormattedBytesReclaimed => FormatBytes(TotalBytesReclaimed);
@@ -84,7 +111,7 @@ public interface ISystemCleaner
 {
     Task<IReadOnlyList<JunkCategoryItem>> ScanJunkAsync(CancellationToken cancellationToken = default);
     ActionPreview GenerateCleanPreview(IReadOnlyList<JunkCategoryItem> categories);
-    Task<SystemCleanResult> CleanJunkAsync(IReadOnlyList<JunkCategoryItem> categories, int olderThanHours = 24, CancellationToken cancellationToken = default);
+    Task<SystemCleanResult> CleanJunkAsync(IReadOnlyList<JunkCategoryItem> categories, int olderThanHours = SystemCleaner.DefaultMinimumAgeHours, CancellationToken cancellationToken = default);
     Task<ActionResult> FlushDnsAsync();
     Task<ActionResult> RestartExplorerAsync();
     Task<IReadOnlyList<WindowsServiceItem>> GetEssentialServicesAsync();
@@ -94,11 +121,16 @@ public interface ISystemCleaner
 
 public class SystemCleaner : ISystemCleaner
 {
-    private readonly IBrokerClient? _brokerClient;
+    public const int DefaultMinimumAgeHours = 24;
+    private const string RecycleBinCategoryId = "recycle_bin";
 
-    public SystemCleaner(IBrokerClient? brokerClient = null)
+    private readonly IBrokerClient? _brokerClient;
+    private readonly IRecycleBin _recycleBin;
+
+    public SystemCleaner(IBrokerClient? brokerClient = null, IRecycleBin? recycleBin = null)
     {
         _brokerClient = brokerClient;
+        _recycleBin = recycleBin ?? new WindowsRecycleBin();
     }
 
     public async Task<IReadOnlyList<JunkCategoryItem>> ScanJunkAsync(CancellationToken cancellationToken = default)
@@ -106,38 +138,54 @@ public class SystemCleaner : ISystemCleaner
         return await Task.Run(() =>
         {
             var categories = GetStandardCategories();
+            var threshold = DateTime.UtcNow.AddHours(-DefaultMinimumAgeHours);
 
             foreach (var cat in categories)
             {
-                cancellationToken.ThrowIfCancellationRequested();
-
                 int fileCount = 0;
                 long totalSize = 0;
+                int inaccessible = 0;
 
                 foreach (var path in cat.TargetPaths)
                 {
-                    cancellationToken.ThrowIfCancellationRequested();
-                    if (!Directory.Exists(path)) continue;
+                    var files = PathGuard.EnumerateFiles(
+                        new DirectoryInfo(path),
+                        onInaccessible: _ => inaccessible++,
+                        cancellationToken: cancellationToken);
 
-                    try
+                    foreach (var file in files)
                     {
-                        var dir = new DirectoryInfo(path);
-                        foreach (var fi in dir.EnumerateFiles("*", SearchOption.AllDirectories))
+                        try
                         {
-                            cancellationToken.ThrowIfCancellationRequested();
-                            try
-                            {
-                                totalSize += fi.Length;
-                                fileCount++;
-                            }
-                            catch { }
+                            // Count only what a clean would remove, so the promised size is real.
+                            if (!IsEligible(file, cat, threshold)) continue;
+                            totalSize += file.Length;
+                            fileCount++;
                         }
+                        catch (IOException) { /* vanished while scanning */ }
+                        catch (UnauthorizedAccessException) { inaccessible++; }
                     }
-                    catch { }
                 }
 
                 cat.FileCount = fileCount;
                 cat.SizeBytes = totalSize;
+                cat.InaccessibleFolders = inaccessible;
+            }
+
+            var (binItems, binSize) = _recycleBin.Query();
+            if (binItems > 0)
+            {
+                categories.Add(new JunkCategoryItem
+                {
+                    Id = RecycleBinCategoryId,
+                    Name = "Recycle Bin",
+                    Description = "Everything in the Recycle Bin on all drives, whatever its age. Deleted items use disk space until the bin is emptied.",
+                    CategoryType = "System",
+                    Risk = ActionRisk.Irreversible,
+                    IsSelected = false,
+                    FileCount = (int)Math.Min(binItems, int.MaxValue),
+                    SizeBytes = binSize
+                });
             }
 
             return (IReadOnlyList<JunkCategoryItem>)categories;
@@ -146,92 +194,71 @@ public class SystemCleaner : ISystemCleaner
 
     public ActionPreview GenerateCleanPreview(IReadOnlyList<JunkCategoryItem> categories)
     {
-        var selected = categories.Where(c => c.IsSelected && c.SizeBytes > 0).ToList();
+        var selected = categories.Where(c => c.IsSelected && c.FileCount > 0).ToList();
         long totalBytes = selected.Sum(c => c.SizeBytes);
         int totalFiles = selected.Sum(c => c.FileCount);
 
+        var warnings = new List<string>
+        {
+            "These files are deleted permanently. They do not go to the Recycle Bin.",
+            "Temporary files are only removed if they are older than 24 hours. Files in use are skipped."
+        };
+        if (selected.Any(c => c.Id == RecycleBinCategoryId))
+        {
+            warnings.Add("The Recycle Bin will be emptied completely. Nothing in it can be restored afterwards.");
+        }
+
         return new ActionPreview
         {
-            Title = "System Storage Clean",
-            Explanation = $"Will purge {totalFiles} temporary files across {selected.Count} categories, safely reclaiming {FormatBytes(totalBytes)} of disk space.",
+            Title = "Delete temporary files?",
+            Explanation = $"{totalFiles:N0} files in {selected.Count} categories will be deleted, freeing up to {FormatBytes(totalBytes)}.",
             Risk = ActionRisk.Review,
             IsReversible = false,
-            AffectedItems = selected.Select(s => $"{s.Name}: {s.FormattedSize} ({s.FileCount} files)").ToList(),
+            AffectedItems = selected
+                .Select(s => $"{s.Name}: {s.FormattedSize} ({s.FileCount:N0} files)" +
+                             string.Concat(s.TargetPaths.Select(p => $"\n    {p}")))
+                .ToList(),
             PotentialSpaceFreedBytes = totalBytes,
-            Warnings = new[]
-            {
-                "Files older than 24 hours will be permanently deleted.",
-                "Active applications with open file handles will be safely skipped."
-            }
+            Warnings = warnings
         };
     }
 
     public async Task<SystemCleanResult> CleanJunkAsync(
         IReadOnlyList<JunkCategoryItem> categories,
-        int olderThanHours = 24,
+        int olderThanHours = DefaultMinimumAgeHours,
         CancellationToken cancellationToken = default)
     {
         return await Task.Run(() =>
         {
             var result = new SystemCleanResult();
-            var thresholdTime = DateTime.UtcNow.AddHours(-olderThanHours);
+            var threshold = DateTime.UtcNow.AddHours(-olderThanHours);
+            var standardPaths = GetStandardCategories().SelectMany(c => c.TargetPaths)
+                .Select(PathGuard.Normalize)
+                .ToHashSet(StringComparer.OrdinalIgnoreCase);
 
-            var selected = categories.Where(c => c.IsSelected).ToList();
-
-            foreach (var cat in selected)
+            foreach (var cat in categories.Where(c => c.IsSelected))
             {
                 cancellationToken.ThrowIfCancellationRequested();
-                bool categoryHadSuccess = false;
+                int before = result.TotalFilesDeleted + result.EmptyFoldersRemoved;
 
-                foreach (var path in cat.TargetPaths)
+                if (cat.Id == RecycleBinCategoryId)
                 {
-                    cancellationToken.ThrowIfCancellationRequested();
-                    if (!Directory.Exists(path)) continue;
-
-                    try
-                    {
-                        var dir = new DirectoryInfo(path);
-                        foreach (var fi in dir.EnumerateFiles("*", SearchOption.AllDirectories))
-                        {
-                            cancellationToken.ThrowIfCancellationRequested();
-
-                            try
-                            {
-                                // Only delete files older than safety threshold
-                                if (fi.LastWriteTimeUtc < thresholdTime)
-                                {
-                                    long size = fi.Length;
-                                    fi.Delete();
-                                    result.TotalFilesDeleted++;
-                                    result.TotalBytesReclaimed += size;
-                                    categoryHadSuccess = true;
-                                }
-                            }
-                            catch
-                            {
-                                // In-use file or permission denied - safe skip
-                                result.FailedFilesCount++;
-                            }
-                        }
-
-                        // Try cleaning empty subdirectories
-                        foreach (var sub in dir.EnumerateDirectories("*", SearchOption.AllDirectories))
-                        {
-                            cancellationToken.ThrowIfCancellationRequested();
-                            try
-                            {
-                                if (!sub.EnumerateFileSystemInfos().Any())
-                                {
-                                    sub.Delete();
-                                }
-                            }
-                            catch { }
-                        }
-                    }
-                    catch { }
+                    EmptyRecycleBin(result);
                 }
 
-                if (categoryHadSuccess)
+                foreach (var path in cat.TargetPaths.Where(Directory.Exists))
+                {
+                    // Only known cache locations, or folders inside temp, may ever be cleaned.
+                    if (!standardPaths.Contains(PathGuard.Normalize(path)) && PathGuard.IsProtected(path))
+                    {
+                        result.Errors.Add($"Skipped protected folder {path}.");
+                        continue;
+                    }
+
+                    CleanFolder(path, cat, threshold, result, cancellationToken);
+                }
+
+                if (result.TotalFilesDeleted + result.EmptyFoldersRemoved > before)
                 {
                     result.CleanedCategories.Add(cat.Name);
                 }
@@ -240,6 +267,89 @@ public class SystemCleaner : ISystemCleaner
             return result;
         }, cancellationToken);
     }
+
+    private static void CleanFolder(
+        string path, JunkCategoryItem cat, DateTime threshold, SystemCleanResult result, CancellationToken cancellationToken)
+    {
+        // Remember which folders are old before deleting anything: removing a file updates its folder's date.
+        var oldFolders = new List<string>();
+
+        var files = PathGuard.EnumerateFiles(
+            new DirectoryInfo(path),
+            onDirectory: d =>
+            {
+                if (IsOlderThan(d, threshold)) oldFolders.Add(d.FullName);
+            },
+            onInaccessible: _ => result.InaccessibleFolders++,
+            cancellationToken: cancellationToken);
+
+        foreach (var file in files)
+        {
+            try
+            {
+                if (!IsEligible(file, cat, threshold)) continue;
+                long size = file.Length;
+                file.Delete();
+                result.TotalFilesDeleted++;
+                result.TotalBytesReclaimed += size;
+            }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+            {
+                result.FailedFilesCount++;
+            }
+        }
+
+        if (cat.FilePatterns.Count > 0) return;
+
+        // Deepest first, so a folder holding only empty folders is removed too.
+        foreach (var folder in oldFolders.OrderByDescending(f => f.Length))
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            try
+            {
+                if (Directory.EnumerateFileSystemEntries(folder).Any()) continue;
+                PathGuard.ThrowIfKept(folder);
+                PathGuard.DeleteEmptyDirectory(folder);
+                result.EmptyFoldersRemoved++;
+            }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+            {
+                // Still in use. An empty folder takes no space, so this is not worth reporting.
+            }
+        }
+    }
+
+    private void EmptyRecycleBin(SystemCleanResult result)
+    {
+        try
+        {
+            var (items, size) = _recycleBin.Query();
+            if (items == 0) return;
+            _recycleBin.Empty();
+            result.TotalFilesDeleted += (int)Math.Min(items, int.MaxValue);
+            result.TotalBytesReclaimed += size;
+        }
+        catch (IOException ex)
+        {
+            result.Errors.Add(ex.Message);
+        }
+    }
+
+    private static bool IsEligible(FileInfo file, JunkCategoryItem cat, DateTime threshold)
+    {
+        if (PathGuard.IsKept(file.FullName)) return false;
+        if (cat.FilePatterns.Count > 0 &&
+            !cat.FilePatterns.Any(p => System.IO.Enumeration.FileSystemName.MatchesSimpleExpression(p, file.Name)))
+        {
+            return false;
+        }
+
+        return IsOlderThan(file, threshold);
+    }
+
+    // Files unpacked by an installer keep their original, old "modified" date, so also check creation.
+    private static bool IsOlderThan(FileSystemInfo info, DateTime threshold) =>
+        info.LastWriteTimeUtc < threshold && info.CreationTimeUtc < threshold;
 
     public async Task<ActionResult> FlushDnsAsync()
     {
@@ -303,8 +413,8 @@ public class SystemCleaner : ISystemCleaner
     {
         var list = new List<JunkCategoryItem>();
 
-        var userTemp = Path.GetTempPath();
-        if (Directory.Exists(userTemp))
+        var userTemp = PathGuard.SafeTempRoot;
+        if (userTemp != null && Directory.Exists(userTemp))
         {
             list.Add(new JunkCategoryItem
             {
@@ -324,7 +434,7 @@ public class SystemCleaner : ISystemCleaner
             {
                 Id = "win_temp",
                 Name = "Windows System Temp",
-                Description = "System-level temporary files created by Windows installers and services.",
+                Description = "Temporary files created by Windows installers and services. Most need administrator rights to remove.",
                 CategoryType = "System",
                 TargetPaths = new() { winTemp },
                 Risk = ActionRisk.Safe
@@ -363,6 +473,7 @@ public class SystemCleaner : ISystemCleaner
                 Description = "Cached image and video thumbnails. Rebuilt automatically by Explorer as needed.",
                 CategoryType = "Caches",
                 TargetPaths = new() { explorerThumbnails },
+                FilePatterns = new() { "thumbcache_*.db", "iconcache_*.db" },
                 Risk = ActionRisk.Safe
             });
         }
@@ -374,42 +485,15 @@ public class SystemCleaner : ISystemCleaner
             {
                 Id = "update_download_cache",
                 Name = "Windows Update Cache",
-                Description = "Downloaded update installation files that have already been applied.",
+                Description = "Downloaded update files, possibly including updates waiting to install. Windows downloads them again if needed. Needs administrator rights.",
                 CategoryType = "System",
                 TargetPaths = new() { swDistDownload },
-                Risk = ActionRisk.Safe
+                IsSelected = false,
+                Risk = ActionRisk.Review
             });
         }
 
-        // Edge browser cache
-        var edgeCache = Path.Combine(localAppData, @"Microsoft\Edge\User Data\Default\Cache\Cache_Data");
-        if (Directory.Exists(edgeCache))
-        {
-            list.Add(new JunkCategoryItem
-            {
-                Id = "edge_cache",
-                Name = "Microsoft Edge Web Cache",
-                Description = "Temporary offline web cache files stored by Microsoft Edge.",
-                CategoryType = "Browser",
-                TargetPaths = new() { edgeCache },
-                Risk = ActionRisk.Safe
-            });
-        }
-
-        // Chrome browser cache
-        var chromeCache = Path.Combine(localAppData, @"Google\Chrome\User Data\Default\Cache\Cache_Data");
-        if (Directory.Exists(chromeCache))
-        {
-            list.Add(new JunkCategoryItem
-            {
-                Id = "chrome_cache",
-                Name = "Google Chrome Web Cache",
-                Description = "Temporary offline web cache files stored by Google Chrome.",
-                CategoryType = "Browser",
-                TargetPaths = new() { chromeCache },
-                Risk = ActionRisk.Safe
-            });
-        }
+        list.AddRange(BrowserCaches.Find(localAppData));
 
         return list;
     }

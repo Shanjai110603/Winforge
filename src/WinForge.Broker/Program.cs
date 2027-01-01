@@ -1,96 +1,140 @@
 using System.Diagnostics;
 using System.IO.Pipes;
 using System.Security.AccessControl;
-using System.Security.Principal;
+using System.Text;
 using System.Text.Json;
 using System.Text.RegularExpressions;
 using WinForge.Common.IPC;
+using WinForge.Core.Storage;
 
 namespace WinForge.Broker;
 
 public static class Program
 {
-    private const string PipeName = "WinForge_PrivilegedBroker";
     private static readonly CancellationTokenSource ShutdownCts = new();
     private static readonly Regex SafeServiceNameRegex = new(@"^[a-zA-Z0-9_\-\. ]+$", RegexOptions.Compiled);
+    private static readonly Regex PipeNameRegex = new("^WinForge_Broker_[0-9a-f]{32}$", RegexOptions.Compiled);
 
-    public static async Task Main(string[] args)
+    /// <summary>Usage: WinForge.Broker.exe --pipe NAME --client PROCESS_ID</summary>
+    public static async Task<int> Main(string[] args)
     {
-        // Mutex to ensure single instance
-        using var mutex = new Mutex(true, @"Global\WinForge_Broker_Mutex", out bool createdNew);
-        if (!createdNew)
+        if (args.Length != 4 || args[0] != "--pipe" || args[2] != "--client" ||
+            !PipeNameRegex.IsMatch(args[1]) || !int.TryParse(args[3], out var clientId))
         {
-            return; // Another instance is already running
+            return 1;
         }
 
-        // Auto-terminate after 15 minutes of inactivity
+        using var client = ClientGuard.Create(clientId);
+        if (client == null) return 2; // Not started by WinForge
+
+        // Ends with the app, or after 15 minutes without a request.
+        _ = client.WaitForExitAsync(ShutdownCts.Token).ContinueWith(_ => ShutdownCts.Cancel());
         using var inactivityTimer = new Timer(_ => ShutdownCts.Cancel(), null, TimeSpan.FromMinutes(15), Timeout.InfiniteTimeSpan);
+
+        var pipeSecurity = new PipeSecurity();
+        pipeSecurity.AddAccessRule(new PipeAccessRule(client.User, PipeAccessRights.ReadWrite, AccessControlType.Allow));
 
         while (!ShutdownCts.IsCancellationRequested)
         {
             try
             {
-                var pipeSecurity = new PipeSecurity();
-                var currentUser = WindowsIdentity.GetCurrent().User;
-                if (currentUser != null)
-                {
-                    pipeSecurity.AddAccessRule(new PipeAccessRule(currentUser, PipeAccessRights.ReadWrite, AccessControlType.Allow));
-                }
-                pipeSecurity.AddAccessRule(new PipeAccessRule(
-                    new SecurityIdentifier(WellKnownSidType.BuiltinAdministratorsSid, null),
-                    PipeAccessRights.ReadWrite, AccessControlType.Allow));
-
                 using var server = NamedPipeServerStreamAcl.Create(
-                    PipeName,
+                    args[1],
                     PipeDirection.InOut,
-                    NamedPipeServerStream.MaxAllowedServerInstances,
+                    maxNumberOfServerInstances: 1,
                     PipeTransmissionMode.Byte,
-                    PipeOptions.Asynchronous,
+                    PipeOptions.Asynchronous | PipeOptions.FirstPipeInstance,
                     inBufferSize: 0,
                     outBufferSize: 0,
                     pipeSecurity);
 
                 await server.WaitForConnectionAsync(ShutdownCts.Token);
+                if (!client.IsClient(server)) continue; // Any other program is disconnected unheard
 
-                // Reset inactivity timer on each connection
-                inactivityTimer.Change(TimeSpan.FromMinutes(15), Timeout.InfiniteTimeSpan);
-
-                using var reader = new StreamReader(server);
-                using var writer = new StreamWriter(server) { AutoFlush = true };
-
-                string? line;
-                while ((line = await reader.ReadLineAsync()) != null)
+                inactivityTimer.Change(Timeout.InfiniteTimeSpan, Timeout.InfiniteTimeSpan); // Long work is not inactivity
+                try
                 {
-                    if (string.IsNullOrWhiteSpace(line)) continue;
-
-                    BrokerRequest? request = null;
-                    try
-                    {
-                        request = JsonSerializer.Deserialize<BrokerRequest>(line);
-                    }
-                    catch { }
-
-                    if (request == null)
-                    {
-                        var fail = BrokerResponse.Fail("unknown", "Invalid JSON request payload.");
-                        await writer.WriteLineAsync(JsonSerializer.Serialize(fail));
-                        continue;
-                    }
-
-                    var response = await ProcessRequestAsync(request);
-                    await writer.WriteLineAsync(JsonSerializer.Serialize(response));
+                    await ServeAsync(server);
+                }
+                finally
+                {
+                    inactivityTimer.Change(TimeSpan.FromMinutes(15), Timeout.InfiniteTimeSpan);
                 }
             }
             catch (OperationCanceledException)
             {
                 break;
             }
-            catch
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or ObjectDisposedException)
             {
-                // Wait briefly before re-creating pipe server
-                await Task.Delay(500);
+                // The app disconnected, for example because the user cancelled. Wait for the next request.
+                await Task.Delay(100);
             }
         }
+        return 0;
+    }
+
+    private static async Task ServeAsync(NamedPipeServerStream server)
+    {
+        using var reader = new StreamReader(server, leaveOpen: true);
+
+        while (await reader.ReadLineAsync(ShutdownCts.Token) is { } line)
+        {
+            if (string.IsNullOrWhiteSpace(line)) continue;
+
+            BrokerRequest? request = null;
+            try
+            {
+                request = JsonSerializer.Deserialize<BrokerRequest>(line);
+            }
+            catch (JsonException) { }
+
+            var response = request == null
+                ? BrokerResponse.Fail("unknown", "Invalid JSON request payload.")
+                : request.Method == BrokerMethods.ScanStorage
+                    ? await ScanStorageAsync(request, server)
+                    : await ProcessRequestAsync(request);
+            await SendAsync(server, response);
+        }
+    }
+
+    private static async Task SendAsync(NamedPipeServerStream server, BrokerResponse response) =>
+        await server.WriteAsync(Encoding.UTF8.GetBytes(JsonSerializer.Serialize(response) + "\n"), ShutdownCts.Token);
+
+    private static async Task<BrokerResponse> ScanStorageAsync(BrokerRequest request, NamedPipeServerStream server)
+    {
+        StorageScanParams? parameters = null;
+        try { parameters = JsonSerializer.Deserialize<StorageScanParams>(request.ParametersJson ?? "null"); }
+        catch (JsonException) { }
+        if (parameters == null || !Path.IsPathFullyQualified(parameters.RootPath) || !Directory.Exists(parameters.RootPath))
+            return BrokerResponse.Fail(request.Id, "The folder to scan does not exist.");
+
+        using var stop = CancellationTokenSource.CreateLinkedTokenSource(ShutdownCts.Token);
+        var latest = $"Scanning {parameters.RootPath}";
+        var scan = new StorageAnalyzer().AnalyzeDirectoryAsync(parameters.RootPath, int.MaxValue,
+            new LatestOnly(p => latest = $"Scanned {p.Files:N0} files... {p.Folder}"), stop.Token);
+        try
+        {
+            while (await Task.WhenAny(scan, Task.Delay(300)) != scan)
+            {
+                // Sending fails once the app has disconnected, which ends the scan too.
+                await SendAsync(server, new BrokerResponse { Id = request.Id, Progress = latest });
+            }
+            return BrokerResponse.Ok(request.Id, (await scan).ToJson());
+        }
+        catch (Exception ex) when (scan.IsFaulted)
+        {
+            return BrokerResponse.Fail(request.Id, ex.Message);
+        }
+        finally
+        {
+            stop.Cancel();
+        }
+    }
+
+    private sealed class LatestOnly(Action<(int Files, string Folder)> report) : IProgress<(int scannedFiles, string currentPath)>
+    {
+        public void Report((int scannedFiles, string currentPath) value) => report(value);
     }
 
     private static async Task<BrokerResponse> ProcessRequestAsync(BrokerRequest req)
@@ -119,7 +163,8 @@ public static class Program
         {
             var psi = new ProcessStartInfo
             {
-                FileName = exe,
+                // Full path, so a program planted beside the broker cannot run as administrator.
+                FileName = Path.Combine(Environment.SystemDirectory, exe),
                 UseShellExecute = false,
                 RedirectStandardOutput = true,
                 RedirectStandardError = true,
@@ -218,6 +263,11 @@ public static class Program
         }
     }
 
+    private static readonly HashSet<string> CriticalProcesses = new(StringComparer.OrdinalIgnoreCase)
+    {
+        "csrss", "smss", "wininit", "services", "lsass", "svchost", "winlogon", "system", "idle", "dwm", "fontdrvhost"
+    };
+
     private static BrokerResponse TerminateProcess(BrokerRequest req)
     {
         if (string.IsNullOrEmpty(req.ParametersJson))
@@ -231,6 +281,8 @@ public static class Program
             if (p == null) return BrokerResponse.Fail(req.Id, "Invalid parameters");
 
             using var proc = Process.GetProcessById(p.ProcessId);
+            if (CriticalProcesses.Contains(proc.ProcessName))
+                return BrokerResponse.Fail(req.Id, $"'{proc.ProcessName}' is needed by Windows and cannot be ended.");
             proc.Kill(entireProcessTree: true);
             return BrokerResponse.Ok(req.Id, $"Terminated elevated process {p.ProcessId}.");
         }

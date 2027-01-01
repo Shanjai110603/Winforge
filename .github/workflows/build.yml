@@ -1,0 +1,104 @@
+name: Build and test
+
+on:
+  push:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  space-report:
+    runs-on: windows-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - name: Space report finds hidden and old files (Windows PowerShell 5.1)
+        shell: powershell
+        run: |
+          $dir = Join-Path $env:RUNNER_TEMP "hogs"
+          New-Item -ItemType Directory "$dir\secret\deep" -Force | Out-Null
+          $file = "$dir\secret\deep\forgotten.bin"
+          fsutil file createnew $file 3000000 | Out-Null
+          (Get-Item "$dir\secret").Attributes = "Hidden,Directory"
+          $item = Get-Item $file
+          $item.CreationTime = $item.LastAccessTime = $item.LastWriteTime = (Get-Date).AddYears(-2)
+          $out = & .\scripts\find_space_hogs.ps1 -Path $dir -MinFileMB 1 -MinFolderMB 1 *>&1 | Out-String -Width 400
+          $out
+          if ($out -notmatch "yes.*forgotten\.bin") { throw "Hidden old file was not reported" }
+          if (-not (Test-Path $file)) { throw "The report must not delete anything" }
+      - name: Space report on the whole system drive
+        shell: powershell
+        run: .\scripts\find_space_hogs.ps1
+
+  full-drive-scan:
+    runs-on: windows-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: 8.0.x
+      - name: App scanners on the whole system drive
+        env:
+          WINFORGE_FULL_SCAN: 1
+        run: dotnet test tests/WinForge.Core.Tests/WinForge.Core.Tests.csproj --nologo --filter "FullyQualifiedName~FullDriveScan|FullyQualifiedName~RealTools" --logger "console;verbosity=detailed"
+
+  installer:
+    runs-on: windows-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: 8.0.x
+      - uses: microsoft/setup-msbuild@v2
+      - name: Build installer
+        shell: powershell
+        run: |
+          if (-not (Test-Path "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe")) { choco install innosetup -y --no-progress }
+          .\scripts\build_installer.ps1
+      - name: Install, use and remove it
+        timeout-minutes: 12
+        shell: powershell
+        run: .\scripts\test_installer.ps1 (Get-ChildItem dist -Filter WinForge-Setup-*.exe | Select-Object -First 1).FullName
+      - uses: actions/upload-artifact@v4
+        with:
+          name: WinForge-Setup
+          path: dist/WinForge-Setup-*.exe
+          if-no-files-found: error
+          retention-days: 30
+
+  windows:
+    runs-on: windows-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: 8.0.x
+      - name: Test
+        run: dotnet test tests/WinForge.Core.Tests/WinForge.Core.Tests.csproj --nologo
+      - name: Build broker
+        if: always()
+        run: dotnet build src/WinForge.Broker/WinForge.Broker.csproj -c Release --nologo
+      - name: Test broker security
+        if: always()
+        shell: powershell
+        run: .\scripts\test_broker.ps1 (Get-ChildItem src\WinForge.Broker\bin\Release -Directory | Select-Object -First 1).FullName
+      - uses: microsoft/setup-msbuild@v2
+        if: always()
+      - name: Build app
+        if: always()
+        run: msbuild src/WinForge.App/WinForge.App.csproj -restore -p:Configuration=Release -p:Platform=x64 -p:RuntimeIdentifier=win-x64 -v:minimal
+      - name: Use the app
+        timeout-minutes: 8
+        shell: powershell
+        run: .\scripts\test_app_ui.ps1 -Exe (Get-ChildItem src\WinForge.App\bin\x64\Release -Recurse -Filter WinForge.App.exe | Select-Object -First 1).FullName -Screenshots pages
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: pages
+          path: pages
+          if-no-files-found: ignore
+          retention-days: 3

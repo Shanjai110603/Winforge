@@ -164,6 +164,8 @@ public class BulkRenameEngine : IBulkRenameEngine
 
         var manifest = new RenameManifest();
         int renamedCount = 0;
+        int failedCount = 0;
+        string? firstError = null;
 
         await Task.Run(() =>
         {
@@ -171,23 +173,29 @@ public class BulkRenameEngine : IBulkRenameEngine
             {
                 cancellationToken.ThrowIfCancellationRequested();
 
-                if (File.Exists(item.OriginalFullPath))
+                try
                 {
-                    SafeMoveFile(item.OriginalFullPath, item.NewFullPath);
-                    manifest.Operations.Add(new RenamePair(item.OriginalFullPath, item.NewFullPath));
-                    renamedCount++;
+                    if (File.Exists(item.OriginalFullPath)) SafeMoveFile(item.OriginalFullPath, item.NewFullPath);
+                    else if (Directory.Exists(item.OriginalFullPath)) SafeMoveDirectory(item.OriginalFullPath, item.NewFullPath);
+                    else continue;
                 }
-                else if (Directory.Exists(item.OriginalFullPath))
+                catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
                 {
-                    SafeMoveDirectory(item.OriginalFullPath, item.NewFullPath);
-                    manifest.Operations.Add(new RenamePair(item.OriginalFullPath, item.NewFullPath));
-                    renamedCount++;
+                    // The rest still get renamed, and what was renamed can still be undone.
+                    firstError ??= $"{item.OriginalFileName}: {ex.Message}";
+                    failedCount++;
+                    continue;
                 }
+                manifest.Operations.Add(new RenamePair(item.OriginalFullPath, item.NewFullPath));
+                renamedCount++;
             }
         }, cancellationToken);
 
+        if (renamedCount == 0) return ActionResult.Fail($"Nothing was renamed. {firstError}".TrimEnd());
+
         var manifestJson = System.Text.Json.JsonSerializer.Serialize(manifest);
-        return ActionResult.Ok($"Successfully renamed {renamedCount} items.", renamedCount, isUndoable: true, undoPayload: manifestJson);
+        var failures = failedCount > 0 ? $" {failedCount} could not be renamed: {firstError}" : string.Empty;
+        return ActionResult.Ok($"Successfully renamed {renamedCount} items.{failures}", renamedCount, isUndoable: true, undoPayload: manifestJson);
     }
 
     public async Task<ActionResult> UndoRenameAsync(string manifestJson, CancellationToken cancellationToken = default)
@@ -204,6 +212,7 @@ public class BulkRenameEngine : IBulkRenameEngine
         }
 
         int restoredCount = 0;
+        string? firstError = null;
         await Task.Run(() =>
         {
             // Reverse order for safe folder unrolling
@@ -212,20 +221,23 @@ public class BulkRenameEngine : IBulkRenameEngine
                 cancellationToken.ThrowIfCancellationRequested();
                 var op = manifest.Operations[i];
 
-                if (File.Exists(op.RenamedPath))
+                try
                 {
-                    SafeMoveFile(op.RenamedPath, op.OriginalPath);
+                    if (File.Exists(op.RenamedPath)) SafeMoveFile(op.RenamedPath, op.OriginalPath);
+                    else if (Directory.Exists(op.RenamedPath)) SafeMoveDirectory(op.RenamedPath, op.OriginalPath);
+                    else continue;
                     restoredCount++;
                 }
-                else if (Directory.Exists(op.RenamedPath))
+                catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
                 {
-                    SafeMoveDirectory(op.RenamedPath, op.OriginalPath);
-                    restoredCount++;
+                    firstError ??= ex.Message;
                 }
             }
         }, cancellationToken);
 
-        return ActionResult.Ok($"Successfully reverted {restoredCount} renamed items.", restoredCount);
+        if (restoredCount == 0) return ActionResult.Fail(firstError ?? "The renamed files are no longer there.");
+        var missed = manifest.Operations.Count - restoredCount;
+        return ActionResult.Ok($"Successfully reverted {restoredCount} renamed items.{(missed > 0 ? $" {missed} could not be reverted." : string.Empty)}", restoredCount);
     }
 
     private static void SafeMoveFile(string from, string to)

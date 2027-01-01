@@ -1,5 +1,6 @@
 using CommunityToolkit.Mvvm.ComponentModel;
 using CommunityToolkit.Mvvm.Input;
+using WinForge.Core.Input;
 using WinForge.Core.Shell;
 using WinForge.Core.Startup;
 using WinForge.Settings;
@@ -11,6 +12,7 @@ public partial class SettingsViewModel : ObservableObject
     private readonly ISettingsManager _settingsManager;
     private readonly IStartupManagerService _startupManager;
     private readonly IExplorerContextMenuManager _contextMenuManager;
+    private readonly IGlobalHotkey _searchHotkey;
 
     [ObservableProperty]
     private bool _startWithWindows;
@@ -27,11 +29,10 @@ public partial class SettingsViewModel : ObservableObject
     [ObservableProperty]
     private string _theme;
 
-    [ObservableProperty]
-    private bool _confirmDangerousActions;
+    public IReadOnlyList<string> Themes { get; } = new[] { "System", "Light", "Dark" };
 
     [ObservableProperty]
-    private bool _createUndoSnapshots;
+    private bool _confirmDangerousActions;
 
     [ObservableProperty]
     private string _universalSearchHotkey;
@@ -42,8 +43,10 @@ public partial class SettingsViewModel : ObservableObject
     public SettingsViewModel(
         ISettingsManager settingsManager,
         IStartupManagerService startupManager,
-        IExplorerContextMenuManager contextMenuManager)
+        IExplorerContextMenuManager contextMenuManager,
+        IGlobalHotkey searchHotkey)
     {
+        _searchHotkey = searchHotkey;
         _settingsManager = settingsManager;
         _startupManager = startupManager;
         _contextMenuManager = contextMenuManager;
@@ -54,7 +57,6 @@ public partial class SettingsViewModel : ObservableObject
         _useMicaBackdrop = _settingsManager.Appearance.UseMicaBackdrop;
         _theme = _settingsManager.Appearance.Theme;
         _confirmDangerousActions = _settingsManager.Safety.ConfirmDangerousActions;
-        _createUndoSnapshots = _settingsManager.Safety.CreateUndoSnapshotByDefault;
         _universalSearchHotkey = _settingsManager.Hotkeys.UniversalSearchHotkey;
     }
 
@@ -76,8 +78,7 @@ public partial class SettingsViewModel : ObservableObject
 
         _settingsManager.UpdateSafety(s => s with
         {
-            ConfirmDangerousActions = ConfirmDangerousActions,
-            CreateUndoSnapshotByDefault = CreateUndoSnapshots
+            ConfirmDangerousActions = ConfirmDangerousActions
         });
 
         _settingsManager.UpdateHotkeys(h => h with
@@ -86,24 +87,19 @@ public partial class SettingsViewModel : ObservableObject
         });
 
         // Apply Windows OS integrations
-        if (StartWithWindows)
-        {
-            _startupManager.EnableStartup(delayed: true);
-        }
-        else
-        {
-            _startupManager.DisableStartup();
-        }
+        var problems = new List<string>();
+        var startup = StartWithWindows ? _startupManager.EnableStartup(delayed: true) : _startupManager.DisableStartup();
+        if (!startup.Success) problems.Add(startup.ErrorMessage ?? startup.Message);
+        var menu = EnableExplorerContextMenu ? _contextMenuManager.Register() : _contextMenuManager.Unregister();
+        if (!menu.Success) problems.Add(menu.ErrorMessage ?? menu.Message);
 
-        if (EnableExplorerContextMenu)
-        {
-            _contextMenuManager.Register();
-        }
-        else
-        {
-            _contextMenuManager.Unregister();
-        }
+        var mainWindow = App.MainWindow as MainWindow;
+        mainWindow?.ApplyAppearance(_settingsManager.Appearance);
 
-        StatusMessage = "Preferences and Windows integrations saved successfully.";
+        var shortcut = UniversalSearchHotkey.Trim();
+        var result = _searchHotkey.Set(shortcut);
+        mainWindow?.ShowSearchShortcut(result.Success ? shortcut : string.Empty);
+        if (!result.Success) problems.Add($"The search shortcut does not work: {result.Message}");
+        StatusMessage = problems.Count == 0 ? "Saved." : $"Saved, but: {string.Join(" ", problems)}";
     }
 }

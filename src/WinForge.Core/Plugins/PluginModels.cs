@@ -23,20 +23,20 @@ public enum PluginState
 public class PluginItem
 {
     public PluginManifest Manifest { get; init; } = new();
-    public PluginState State { get; set; } = PluginState.Loaded;
+    public PluginState State { get; set; } = PluginState.Disabled;
     public string InstallDirectory { get; init; } = string.Empty;
 
     public string StatusBadge => State switch
     {
         PluginState.Loaded => "Active",
-        PluginState.Disabled => "Disabled",
+        PluginState.Disabled => "Not running",
         PluginState.FailedPermissionCheck => "Permission Blocked",
         _ => "Unknown"
     };
 
     public string FormattedPermissions => Manifest.RequiredPermissions.Count > 0
         ? string.Join(", ", Manifest.RequiredPermissions)
-        : "None (Fully Sandboxed)";
+        : "None";
 }
 
 public interface IWinForgePlugin

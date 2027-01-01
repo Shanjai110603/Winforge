@@ -22,49 +22,46 @@ public partial class AudioStudioViewModel : ObservableObject
     private ObservableCollection<AudioSessionItem> _sessions = new();
 
     [ObservableProperty]
-    private string _statusMessage = "Audio devices and per-app sessions loaded.";
+    private string _statusMessage = string.Empty;
 
     [RelayCommand]
     public void RefreshAll()
     {
+        foreach (var session in Sessions) session.PropertyChanged -= OnSessionChanged;
         Devices.Clear();
-        foreach (var dev in _audioService.GetDevices())
-        {
-            Devices.Add(dev);
-        }
-
         Sessions.Clear();
-        foreach (var sess in _audioService.GetActiveSessions())
+        try
         {
-            Sessions.Add(sess);
+            foreach (var device in _audioService.GetDevices()) Devices.Add(device);
+            foreach (var session in _audioService.GetActiveSessions())
+            {
+                session.PropertyChanged += OnSessionChanged;
+                Sessions.Add(session);
+            }
+            StatusMessage = Devices.Count == 0
+                ? "Windows reports no sound devices."
+                : $"{Devices.Count} sound devices. {Sessions.Count} programs have sound open.";
         }
-
-        StatusMessage = $"Found {Devices.Count} audio endpoints and {Sessions.Count} active application audio channels.";
+        catch (System.Runtime.InteropServices.COMException ex)
+        {
+            StatusMessage = $"Windows sound could not be read: {ex.Message}";
+        }
     }
 
     [RelayCommand]
     public void ToggleMute(AudioSessionItem session)
     {
         if (session == null) return;
-        var res = _audioService.ToggleSessionMute(session.ProcessId);
-        StatusMessage = res.Message;
-        RefreshSessions();
+        var mute = !session.IsMuted;
+        var result = _audioService.SetSessionMute(session.ProcessId, mute);
+        if (result.Success) session.IsMuted = mute;
+        StatusMessage = $"{session.DisplayName}: {result.Message}";
     }
 
-    [RelayCommand]
-    public void SetVolume((AudioSessionItem session, int volume) param)
+    private void OnSessionChanged(object? sender, System.ComponentModel.PropertyChangedEventArgs e)
     {
-        if (param.session == null) return;
-        var res = _audioService.SetSessionVolume(param.session.ProcessId, param.volume);
-        StatusMessage = res.Message;
-    }
-
-    public void RefreshSessions()
-    {
-        Sessions.Clear();
-        foreach (var sess in _audioService.GetActiveSessions())
-        {
-            Sessions.Add(sess);
-        }
+        if (e.PropertyName != nameof(AudioSessionItem.VolumePercent) || sender is not AudioSessionItem session) return;
+        var result = _audioService.SetSessionVolume(session.ProcessId, (int)session.VolumePercent);
+        StatusMessage = $"{session.DisplayName}: {result.Message}";
     }
 }

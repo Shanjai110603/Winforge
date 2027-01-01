@@ -246,7 +246,7 @@
                         <Button Grid.Column="3" Style="{StaticResource AccentButtonStyle}"
                                 Background="{ThemeResource SystemFillColorCriticalBrush}"
                                 Foreground="White"
-                                Content="Recycle Selected Duplicates"
+                                Content="Recycle Selected Duplicates..."
                                 Command="{x:Bind ViewModel.DeleteDuplicatesCommand}"/>
                     </Grid>
 

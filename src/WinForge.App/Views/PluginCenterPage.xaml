@@ -23,8 +23,8 @@
             </Grid.ColumnDefinitions>
 
             <StackPanel Grid.Column="0" Spacing="4">
-                <TextBlock Text="Plugin Marketplace &amp; Sandboxed Extensions" Style="{StaticResource TitleTextBlockStyle}" FontWeight="Bold"/>
-                <TextBlock Text="Community and developer extensions running inside strict permission boundaries with zero external network leakage."
+                <TextBlock Text="Plugins" Style="{StaticResource TitleTextBlockStyle}" FontWeight="Bold"/>
+                <TextBlock Text="WinForge cannot run plugins yet. This page lists the ones in your plugins folder."
                            Style="{StaticResource BodyTextBlockStyle}" Opacity="0.7"/>
             </StackPanel>
 
@@ -53,7 +53,7 @@
 
                 <StackPanel Grid.Column="1" Spacing="2" VerticalAlignment="Center">
                     <TextBlock Text="{x:Bind ViewModel.StatusMessage, Mode=OneWay}" FontWeight="SemiBold"/>
-                    <TextBlock Text="All plugins declare explicit permissions upfront. Unrequested capabilities are blocked by the WinForge Security Manager." Opacity="0.7"/>
+                    <TextBlock Text="Plugins are not started and have no access to your PC." Opacity="0.7"/>
                 </StackPanel>
             </Grid>
         </Border>
@@ -72,7 +72,6 @@
                                     <ColumnDefinition Width="Auto"/>
                                     <ColumnDefinition Width="*"/>
                                     <ColumnDefinition Width="180"/>
-                                    <ColumnDefinition Width="Auto"/>
                                 </Grid.ColumnDefinitions>
 
                                 <FontIcon Grid.Column="0" Glyph="&#xE7B7;" FontSize="20" VerticalAlignment="Center" Foreground="{ThemeResource AccentTextFillColorPrimaryBrush}"/>
@@ -86,7 +85,7 @@
                                     </StackPanel>
                                     <TextBlock Text="{x:Bind Manifest.Description}" Opacity="0.7" TextWrapping="Wrap"/>
                                     <StackPanel Orientation="Horizontal" Spacing="6">
-                                        <TextBlock Text="Permissions:" Opacity="0.5" FontSize="11"/>
+                                        <TextBlock Text="Asks for:" Opacity="0.5" FontSize="11"/>
                                         <TextBlock Text="{x:Bind FormattedPermissions}" Opacity="0.8" FontSize="11" FontWeight="SemiBold"/>
                                     </StackPanel>
                                 </StackPanel>
@@ -94,9 +93,6 @@
                                 <StackPanel Grid.Column="2" VerticalAlignment="Center" HorizontalAlignment="Center" Spacing="2">
                                     <TextBlock Text="{x:Bind StatusBadge}" FontWeight="SemiBold" HorizontalAlignment="Center"/>
                                 </StackPanel>
-
-                                <Button Grid.Column="3" VerticalAlignment="Center" Click="TogglePlugin_Click"
-                                        Content="Toggle Plugin"/>
                             </Grid>
                         </Border>
                     </DataTemplate>
