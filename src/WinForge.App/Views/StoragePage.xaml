@@ -116,6 +116,13 @@
                              Visibility="{x:Bind ViewModel.IsAnalyzing, Mode=OneWay}"/>
                 <TextBlock Text="{x:Bind ViewModel.ProgressText, Mode=OneWay}"
                            Style="{StaticResource CaptionTextBlockStyle}" Opacity="0.8" TextWrapping="Wrap"/>
+                <StackPanel Orientation="Horizontal" Spacing="24">
+                    <CheckBox Content="Include system folders (asks for administrator permission)"
+                              IsChecked="{x:Bind ViewModel.IncludeSystemFolders, Mode=TwoWay}"/>
+                    <CheckBox Content="Check monthly and tell me if a folder grows by 5 GB"
+                              ToolTipService.ToolTip="Scans the Windows drive once a month while WinForge is running."
+                              IsChecked="{x:Bind ViewModel.MonthlyCheck, Mode=TwoWay}"/>
+                </StackPanel>
                 <Button Content="Cancel scan" Command="{x:Bind ViewModel.AnalyzeCancelCommand}"
                         Visibility="{x:Bind ViewModel.IsAnalyzing, Mode=OneWay}"/>
             </StackPanel>
@@ -326,6 +333,31 @@
                         </DataTemplate>
                     </GridView.ItemTemplate>
                 </GridView>
+            </StackPanel>
+
+            <!-- What grew -->
+            <StackPanel Spacing="12" Visibility="{x:Bind ViewModel.HasResults, Mode=OneWay}">
+                <TextBlock Text="What Grew" Style="{StaticResource SubtitleTextBlockStyle}" FontWeight="SemiBold"/>
+                <TextBlock Text="{x:Bind ViewModel.GrowthText, Mode=OneWay}" TextWrapping="Wrap" Opacity="0.8"/>
+                <ListView ItemsSource="{x:Bind ViewModel.GrownFolders, Mode=OneWay}" SelectionMode="None" MaxHeight="300">
+                    <ListView.ItemTemplate>
+                        <DataTemplate x:DataType="storage:FolderGrowth">
+                            <Grid ColumnSpacing="16" Padding="4,8">
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="*"/>
+                                    <ColumnDefinition Width="100"/>
+                                    <ColumnDefinition Width="Auto"/>
+                                </Grid.ColumnDefinitions>
+                                <StackPanel VerticalAlignment="Center">
+                                    <TextBlock Text="{x:Bind FullPath}" TextTrimming="CharacterEllipsis"/>
+                                    <TextBlock Text="{x:Bind Details}" Opacity="0.6" FontSize="11"/>
+                                </StackPanel>
+                                <TextBlock Grid.Column="1" Text="{x:Bind FormattedGrowth}" FontWeight="Bold" VerticalAlignment="Center" HorizontalAlignment="Right"/>
+                                <Button Grid.Column="2" Content="Show" Tag="{x:Bind FullPath}" Click="OpenLocation_Click" VerticalAlignment="Center"/>
+                            </Grid>
+                        </DataTemplate>
+                    </ListView.ItemTemplate>
+                </ListView>
             </StackPanel>
 
             <!-- Biggest folders -->

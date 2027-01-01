@@ -6,6 +6,7 @@ using WinForge.Common.Enums;
 using WinForge.Common.Models;
 using WinForge.Core.Storage;
 using WinForge.Database.Repositories;
+using WinForge.Settings;
 
 namespace WinForge.App.ViewModels;
 
@@ -27,17 +28,27 @@ public partial class StorageViewModel : ObservableObject
     private readonly IEmptyFolderFinder _emptyFolderFinder;
     private readonly IAuditRepository _auditRepository;
     private readonly IConfirmationService _confirmation;
+    private readonly IElevatedStorageScanner _elevatedScanner;
+    private readonly IStorageHistoryService _history;
+    private readonly ISettingsManager _settings;
 
     public StorageViewModel(
         IStorageAnalyzer storageAnalyzer,
         IEmptyFolderFinder emptyFolderFinder,
         IAuditRepository auditRepository,
-        IConfirmationService confirmation)
+        IConfirmationService confirmation,
+        IElevatedStorageScanner elevatedScanner,
+        IStorageHistoryService history,
+        ISettingsManager settings)
     {
         _storageAnalyzer = storageAnalyzer;
         _emptyFolderFinder = emptyFolderFinder;
         _auditRepository = auditRepository;
         _confirmation = confirmation;
+        _elevatedScanner = elevatedScanner;
+        _history = history;
+        _settings = settings;
+        _monthlyCheck = settings.Storage.MonthlyGrowthCheck;
 
         // Default path to user profile
         SelectedPath = Environment.GetFolderPath(Environment.SpecialFolder.UserProfile);
@@ -118,6 +129,36 @@ public partial class StorageViewModel : ObservableObject
         CanGoUp = _openFolders.Count > 1;
     }
 
+    [ObservableProperty]
+    private bool _includeSystemFolders;
+
+    [ObservableProperty]
+    private bool _monthlyCheck;
+
+    partial void OnMonthlyCheckChanged(bool value) => _settings.UpdateStorage(s => s with { MonthlyGrowthCheck = value });
+
+    [ObservableProperty]
+    private string _growthText = string.Empty;
+
+    [ObservableProperty]
+    private ObservableCollection<FolderGrowth> _grownFolders = new();
+
+    private async Task ShowGrowthAsync(StorageScanResult result, bool isElevated)
+    {
+        try
+        {
+            var report = await Task.Run(() => _history.Record(result, isElevated));
+            GrowthText = report?.Summary ?? "This is the first scan of this folder. The next one shows what grew.";
+            GrownFolders = new ObservableCollection<FolderGrowth>(report?.Folders.Take(100) ?? Enumerable.Empty<FolderGrowth>());
+        }
+        catch (Exception ex)
+        {
+            // The scan itself worked, so still show it.
+            GrowthText = $"The scan history could not be saved: {ex.Message}";
+            GrownFolders = new ObservableCollection<FolderGrowth>();
+        }
+    }
+
     [RelayCommand(IncludeCancelCommand = true)]
     public async Task AnalyzeAsync(CancellationToken cancellationToken)
     {
@@ -144,8 +185,20 @@ public partial class StorageViewModel : ObservableObject
                 ProgressText = $"Scanned {p.count:N0} files... {p.path}";
             });
 
-            var result = await _storageAnalyzer.AnalyzeDirectoryAsync(SelectedPath, maxDepth: int.MaxValue, progress, cancellationToken);
+            StorageScanResult? result = null;
+            bool isElevated = false;
+            if (IncludeSystemFolders)
+            {
+                ProgressText = "Waiting for administrator permission...";
+                result = await _elevatedScanner.ScanAsync(SelectedPath, new Progress<string>(text =>
+                {
+                    if (!finished) ProgressText = text;
+                }), cancellationToken);
+                isElevated = result != null;
+            }
+            result ??= await _storageAnalyzer.AnalyzeDirectoryAsync(SelectedPath, maxDepth: int.MaxValue, progress, cancellationToken);
             finished = true;
+            await ShowGrowthAsync(result, isElevated);
 
             _openFolders.Clear();
             _openFolders.Push(result.RootNode!);
@@ -175,6 +228,7 @@ public partial class StorageViewModel : ObservableObject
             HasResults = true;
 
             ProgressText = result.Summary;
+            if (IncludeSystemFolders && !isElevated) ProgressText += " Administrator permission was not given, so this is a normal scan.";
         }
         catch (OperationCanceledException)
         {

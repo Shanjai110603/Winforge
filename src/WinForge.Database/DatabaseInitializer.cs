@@ -103,6 +103,15 @@ public class DatabaseInitializer : IDatabaseInitializer
                 is_enabled INTEGER DEFAULT 1,
                 installed_at TEXT NOT NULL
             );
+
+            CREATE TABLE IF NOT EXISTS storage_scans (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                taken_utc TEXT NOT NULL,
+                root_path TEXT NOT NULL,
+                is_elevated INTEGER NOT NULL,
+                total_bytes INTEGER NOT NULL,
+                folders_json TEXT NOT NULL
+            );
         ";
         cmd.ExecuteNonQuery();
     }

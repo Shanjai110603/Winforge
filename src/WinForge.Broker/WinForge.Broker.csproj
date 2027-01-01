@@ -11,5 +11,6 @@
 
   <ItemGroup>
     <ProjectReference Include="..\WinForge.Common\WinForge.Common.csproj" />
+    <ProjectReference Include="..\WinForge.Core\WinForge.Core.csproj" />
   </ItemGroup>
 </Project>

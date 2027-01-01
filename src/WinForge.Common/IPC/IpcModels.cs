@@ -14,6 +14,9 @@ public record BrokerResponse
     public bool Success { get; init; }
     public string? ResultJson { get; init; }
     public string? ErrorMessage { get; init; }
+
+    /// <summary>Set on messages sent while work is still running. The final answer leaves it out.</summary>
+    public string? Progress { get; init; }
     public DateTime CompletedAt { get; init; } = DateTime.UtcNow;
 
     public static BrokerResponse Ok(string id, string? resultJson = null) =>
@@ -31,9 +34,11 @@ public static class BrokerMethods
     public const string SetServiceStartup = "SetServiceStartup";
     public const string TerminateElevatedProcess = "TerminateElevatedProcess";
     public const string RestartElevatedService = "RestartElevatedService";
+    public const string ScanStorage = "ScanStorage";
 }
 
 public record ServiceStartupParams(string ServiceName, string StartupType);
 public record TerminateProcessParams(int ProcessId, bool Force);
 public record ServiceRestartParams(string ServiceName);
+public record StorageScanParams(string RootPath);
 

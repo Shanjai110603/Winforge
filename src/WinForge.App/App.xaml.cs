@@ -66,7 +66,6 @@ public partial class App : Application
         var services = new ServiceCollection();
         ConfigureServices(services);
         Services = services.BuildServiceProvider();
-        WinForge.Core.Safety.PathGuard.SetKeptPaths(Services.GetRequiredService<ISettingsManager>().Storage.AlwaysKeep);
     }
 
     private static void ConfigureServices(IServiceCollection services)
@@ -102,6 +101,12 @@ public partial class App : Application
         services.AddSingleton<WinForge.Core.Storage.ICommandRunner, WinForge.Core.Storage.CommandRunner>();
         services.AddSingleton<WinForge.Core.Storage.ISpaceReclaimer, WinForge.Core.Storage.SpaceReclaimer>();
         services.AddSingleton<SpaceReclaimViewModel>();
+        services.AddSingleton<WinForge.Core.Storage.IElevatedStorageScanner, WinForge.Core.Storage.ElevatedStorageScanner>();
+        services.AddSingleton<WinForge.Core.Storage.IStorageHistoryStore, StorageHistoryRepository>();
+        services.AddSingleton<WinForge.Core.Storage.IStorageHistoryService>(p => new WinForge.Core.Storage.StorageHistoryService(
+            p.GetRequiredService<WinForge.Core.Storage.IStorageHistoryStore>(),
+            p.GetRequiredService<WinForge.Core.Storage.IStorageAnalyzer>()));
+        services.AddSingleton<StorageGrowthMonitor>();
         services.AddSingleton<WinForge.Core.Processes.IProcessManager, WinForge.Core.Processes.ProcessManager>();
         services.AddSingleton<WinForge.Core.Maintenance.ISystemCleaner, WinForge.Core.Maintenance.SystemCleaner>();
 
@@ -174,6 +179,7 @@ public partial class App : Application
             // Initialize database schema
             var db = Services.GetRequiredService<IDatabaseInitializer>();
             db.Initialize();
+            WinForge.Core.Safety.PathGuard.SetKeptPaths(Services.GetRequiredService<ISettingsManager>().Storage.AlwaysKeep);
             Log.Information("Local SQLite database initialized at {DbPath}", db.DatabasePath);
 
             // Start live system metrics telemetry
@@ -187,6 +193,7 @@ public partial class App : Application
             // Initialize Notifications Service
             var notifService = Services.GetRequiredService<INotificationService>();
             notifService.Initialize();
+            Services.GetRequiredService<StorageGrowthMonitor>().Start();
 
             // Initialize System Tray
             var trayService = Services.GetRequiredService<ISystemTrayService>();

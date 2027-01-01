@@ -1,5 +1,6 @@
 using System.Collections.Concurrent;
 using System.Runtime.InteropServices;
+using System.Text.Json;
 using WinForge.Common.Enums;
 using WinForge.Common.Models;
 using WinForge.Core.Safety;
@@ -128,6 +129,12 @@ public class StorageScanResult
 
     /// <summary>Used space according to Windows, when a whole drive was scanned.</summary>
     public long? DriveUsedBytes { get; set; }
+
+    // Folders can be nested far deeper than the default limit allows.
+    private static readonly JsonSerializerOptions TransferOptions = new() { MaxDepth = 4096, IgnoreReadOnlyProperties = true };
+
+    public string ToJson() => JsonSerializer.Serialize(this, TransferOptions);
+    public static StorageScanResult? FromJson(string json) => JsonSerializer.Deserialize<StorageScanResult>(json, TransferOptions);
 
     public string Summary
     {

@@ -41,6 +41,10 @@ public record StorageSettings
     public int UnusedDays { get; init; } = 180;
     public int LargeFileMegabytes { get; init; } = 100;
 
+    /// <summary>Off unless the user asks: it scans the whole system drive once a month.</summary>
+    public bool MonthlyGrowthCheck { get; init; }
+    public DateTime LastGrowthCheckUtc { get; init; }
+
     /// <summary>Files and folders no deletion tool may remove.</summary>
     public IReadOnlyList<string> AlwaysKeep { get; init; } = Array.Empty<string>();
 }

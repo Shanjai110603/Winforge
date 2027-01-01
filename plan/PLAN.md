@@ -62,11 +62,11 @@ Done when tests cover each known location, and no file under Windows, Program Fi
 
 Done when every item shows its size before and after.
 
-## Phase 4: stop it filling up again
+## Phase 4: stop it filling up again (done)
 
 - Save a summary of each scan and show what grew (11).
-- A monthly reminder when a folder grows by more than 5 GB.
-- Administrator scan, after the broker checks who is calling it (12).
+- A monthly reminder when a folder grows by 5 GB or more. Off until turned on, because it scans the whole Windows drive.
+- Administrator scan (12). The broker now serves only the WinForge process that started it, and the scan only reads.
 
 ## Rules for every phase
 

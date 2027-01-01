@@ -57,6 +57,10 @@ jobs:
       - name: Build broker
         if: always()
         run: dotnet build src/WinForge.Broker/WinForge.Broker.csproj -c Release --nologo
+      - name: Test broker security
+        if: always()
+        shell: powershell
+        run: .\scripts\test_broker.ps1 (Get-ChildItem src\WinForge.Broker\bin\Release -Directory | Select-Object -First 1).FullName
       - uses: microsoft/setup-msbuild@v2
         if: always()
       - name: Build app
