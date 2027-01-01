@@ -143,6 +143,7 @@ public class DeletionAdvisorTests : IDisposable
     public async Task BuildFolderIsSafeAndReportedOnce()
     {
         Make("site/package.json", 10);
+        Make("site/package-lock.json", 10);
         Make("site/node_modules/lib/big.bin", 200 * Mb, 900);
         var item = Assert.Single((await Advisor.ScanAsync(_root)).Items);
         Assert.Equal("node_modules", item.Name);
@@ -193,6 +194,7 @@ public class DeletionAdvisorTests : IDisposable
         var copyB = Make("dup/b.bin", 5000);
         var junk = Make("junk/old.tmp", 100, 10);
         Make("site/package.json", 10);
+        Make("site/package-lock.json", 10);
         Make("site/node_modules/patched.js", 2 * (int)Mb);
         var empty = Directory.CreateDirectory(Path.Combine(_root, "empty")).FullName;
         var before = await Advisor.ScanAsync(_root);

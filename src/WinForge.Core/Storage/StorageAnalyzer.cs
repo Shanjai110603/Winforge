@@ -140,7 +140,7 @@ public class StorageScanResult
                 if (TotalSizeBytes < used)
                     text += $" The other {DeletionAdvisor.FormatBytes(used - TotalSizeBytes)} is in folders that could not be read, restore points and the file system itself.";
                 else
-                    text += " The scan shows more because Windows lists some of its files in two places.";
+                    text += " The scan shows more because Windows lists some of its files in two places and stores others compressed.";
             }
             if (UnreadableFolderCount > 0) text += $" {UnreadableFolderCount:N0} folders could not be read, so their size is missing.";
             if (OnlineOnlyFileCount > 0) text += $" {OnlineOnlyFileCount:N0} online-only files take no space here and count as zero.";
@@ -257,13 +257,19 @@ public class StorageAnalyzer : IStorageAnalyzer
         for (var p = parent; p != null; p = p.Parent)
         {
             if (p.Name.StartsWith('.')) return false;
+            // Anything inside an installed package belongs to it. npm itself lives in such a folder.
+            if (p.Name.Equals("node_modules", StringComparison.OrdinalIgnoreCase) ||
+                p.Name.Equals("site-packages", StringComparison.OrdinalIgnoreCase)) return false;
         }
 
         try
         {
             return dir.Name.ToLowerInvariant() switch
             {
-                "node_modules" => Has("package.json"),
+                // Installed tools and desktop apps also have a package.json. Only projects have a lock file,
+                // which is also what makes the same packages come back.
+                "node_modules" => Has("package.json") &&
+                                  Has("package-lock.json", "npm-shrinkwrap.json", "yarn.lock", "pnpm-lock.yaml", "bun.lock", "bun.lockb"),
                 "bin" or "obj" => Has("*.csproj", "*.vbproj", "*.fsproj"),
                 ".vs" => Has("*.sln", "*.slnx", "*.csproj"),
                 "target" => Has("Cargo.toml", "pom.xml"),

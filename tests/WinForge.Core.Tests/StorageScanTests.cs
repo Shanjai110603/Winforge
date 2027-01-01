@@ -123,6 +123,8 @@ public class StorageScanTests : IDisposable
         var report = await new DeletionAdvisor().ScanAsync(drive);
         _output.WriteLine($"{clock.Elapsed.TotalSeconds:F0}s: {report.Summary}");
         foreach (var item in report.Items.Take(25)) _output.WriteLine($"  {item.VerdictText,-15}{item.FormattedSize,10}  {item.FullPath}  |  {item.Reason}");
+        // The build machine holds only installed tools, no projects.
+        Assert.DoesNotContain(report.Items, i => i.Name == "node_modules" && i.FullPath.Contains(@"\npm\"));
         Assert.DoesNotContain(report.Items, i => i.CanRecycle && WinForge.Core.Safety.PathGuard.IsProtected(i.FullPath));
     }
 }

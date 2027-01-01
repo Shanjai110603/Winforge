@@ -248,7 +248,15 @@ public class DeletionSafetyTests : IDisposable
         Write(Dir(".cargo", "bin"), "tool.exe", 2_000_000);
         Write(Dir(".vscode", "ext", "node_modules"), "x.js", 2_000_000);
         Write(Dir(".vscode", "ext"), "package.json");
+        Write(Dir(".vscode", "ext"), "package-lock.json");
+        // npm's own installation, and a desktop app: deleting these folders would break them.
+        Write(Dir("nodejs", "node_modules", "npm"), "package.json");
+        Write(Dir("nodejs", "node_modules", "npm"), "package-lock.json");
+        Write(Dir("nodejs", "node_modules", "npm", "node_modules"), "x.js", 2_000_000);
+        Write(Dir("MyApp", "resources", "app"), "package.json");
+        Write(Dir("MyApp", "resources", "app", "node_modules"), "x.js", 2_000_000);
         Write(Dir("site"), "package.json");
+        Write(Dir("site"), "package-lock.json");
         Write(Dir("site", "node_modules", "lib", "bin"), "x.js", 2_000_000);
 
         var analyzer = new StorageAnalyzer(_bin);
@@ -264,6 +272,7 @@ public class DeletionSafetyTests : IDisposable
     public async Task DeveloperCaches_ReportsFailure()
     {
         Write(Dir("site"), "package.json");
+        Write(Dir("site"), "package-lock.json");
         Write(Dir("site", "node_modules"), "x.js");
         _bin.Refuse = true;
         var result = await new StorageAnalyzer(_bin).CleanDeveloperJunkAsync(

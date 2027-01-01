@@ -284,7 +284,9 @@ public class DeletionAdvisor : IDeletionAdvisor
                         IsHidden = folderHidden,
                         ModifiedUtc = folder.LastWriteTimeUtc,
                         Verdict = DeletionVerdict.Safe,
-                        Reason = "Build output or downloaded packages. Your build tools create it again from the project beside it.",
+                        Reason = folder.Name is "__pycache__" or ".pytest_cache"
+                            ? "Python's saved copies of compiled code. Python creates them again."
+                            : "Build output or downloaded packages. Your build tools create it again from the project beside it.",
                         CanRecycle = true
                     });
                     continue;
