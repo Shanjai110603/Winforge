@@ -52,10 +52,11 @@ Done when the total plus the "could not read" note explains the used space Windo
 
 Done when tests cover each known location, and no file under Windows, Program Files or AppData can be removed from the list.
 
-## Phase 3: get more space back
+## Phase 3: get more space back (done)
 
-- All browser profiles, plus Firefox and Brave (7).
+- All browser profiles, plus Firefox, Brave and Vivaldi (7).
 - Use each tool's own cleanup command for npm, pip, NuGet and Docker.
+  For Docker only the build cache is cleaned: pruning more could remove stopped containers that hold data.
 - Link to Windows' own cleanup for Windows.old and update files instead of deleting them directly.
 - Offer to turn off hibernation, explaining that Fast Startup goes with it.
 

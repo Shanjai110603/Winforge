@@ -42,7 +42,7 @@ jobs:
       - name: App scanners on the whole system drive
         env:
           WINFORGE_FULL_SCAN: 1
-        run: dotnet test tests/WinForge.Core.Tests/WinForge.Core.Tests.csproj --nologo --filter FullDriveScan --logger "console;verbosity=detailed"
+        run: dotnet test tests/WinForge.Core.Tests/WinForge.Core.Tests.csproj --nologo --filter "FullyQualifiedName~FullDriveScan|FullyQualifiedName~RealTools" --logger "console;verbosity=detailed"
 
   windows:
     runs-on: windows-latest

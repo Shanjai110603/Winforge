@@ -208,6 +208,39 @@
                 </StackPanel>
             </Border>
 
+            <!-- More ways to free space -->
+            <Border Background="{ThemeResource CardBackgroundFillColorDefaultBrush}"
+                    BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}" BorderThickness="1"
+                    CornerRadius="8" Padding="16">
+                <StackPanel Spacing="12">
+                    <StackPanel Spacing="2">
+                        <TextBlock Text="More ways to free space" Style="{StaticResource SubtitleTextBlockStyle}" FontWeight="SemiBold"/>
+                        <TextBlock Text="{x:Bind Reclaim.Status, Mode=OneWay}" TextWrapping="Wrap" Opacity="0.7" FontSize="12"/>
+                    </StackPanel>
+                    <Button Content="Check" Command="{x:Bind Reclaim.CheckCommand}" IsEnabled="{x:Bind Reclaim.IsIdle, Mode=OneWay}"/>
+                    <ProgressBar IsIndeterminate="{x:Bind Reclaim.IsBusy, Mode=OneWay}" Visibility="{x:Bind Reclaim.IsBusy, Mode=OneWay}"/>
+                    <ListView ItemsSource="{x:Bind Reclaim.Options, Mode=OneWay}" SelectionMode="None">
+                        <ListView.ItemTemplate>
+                            <DataTemplate x:DataType="storage:ReclaimOption">
+                                <Grid ColumnSpacing="16" Padding="4,8">
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="*"/>
+                                        <ColumnDefinition Width="90"/>
+                                        <ColumnDefinition Width="Auto"/>
+                                    </Grid.ColumnDefinitions>
+                                    <StackPanel VerticalAlignment="Center">
+                                        <TextBlock Text="{x:Bind Name}" FontWeight="SemiBold"/>
+                                        <TextBlock Text="{x:Bind Explanation}" TextWrapping="Wrap" FontSize="12" Opacity="0.8"/>
+                                    </StackPanel>
+                                    <TextBlock Grid.Column="1" Text="{x:Bind FormattedSize}" FontWeight="Bold" VerticalAlignment="Center" HorizontalAlignment="Right"/>
+                                    <Button Grid.Column="2" Content="{x:Bind ButtonText}" Tag="{x:Bind}" Click="Reclaim_Click" VerticalAlignment="Center"/>
+                                </Grid>
+                            </DataTemplate>
+                        </ListView.ItemTemplate>
+                    </ListView>
+                </StackPanel>
+            </Border>
+
             <!-- Developer Junk Recommendation Card -->
             <Border Background="{ThemeResource SystemFillColorCautionBackgroundBrush}"
                     BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}" BorderThickness="1"

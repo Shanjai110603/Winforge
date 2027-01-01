@@ -99,6 +99,9 @@ public partial class App : Application
         services.AddSingleton<WinForge.Core.Storage.IEmptyFolderFinder, WinForge.Core.Storage.EmptyFolderFinder>();
         services.AddSingleton<WinForge.Core.Storage.IDeletionAdvisor, WinForge.Core.Storage.DeletionAdvisor>();
         services.AddSingleton<DeletionAdvisorViewModel>();
+        services.AddSingleton<WinForge.Core.Storage.ICommandRunner, WinForge.Core.Storage.CommandRunner>();
+        services.AddSingleton<WinForge.Core.Storage.ISpaceReclaimer, WinForge.Core.Storage.SpaceReclaimer>();
+        services.AddSingleton<SpaceReclaimViewModel>();
         services.AddSingleton<WinForge.Core.Processes.IProcessManager, WinForge.Core.Processes.ProcessManager>();
         services.AddSingleton<WinForge.Core.Maintenance.ISystemCleaner, WinForge.Core.Maintenance.SystemCleaner>();
 

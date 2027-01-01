@@ -168,9 +168,9 @@ public class DeletionAdvisor : IDeletionAdvisor
             new(Path.Combine(windows, "Installer"), "Windows Installer cache", DeletionVerdict.Keep, "Needed to update and uninstall your programs. Deleting it breaks them."),
             new(Path.Combine(common, "Package Cache"), "Program installer cache", DeletionVerdict.Keep, "Needed to repair and uninstall your programs."),
             new(Path.Combine(local, "CrashDumps"), "App crash dumps", DeletionVerdict.Safe, "Only useful for investigating past crashes. Clean it on the System Maintenance page."),
-            new(Path.Combine(local, "npm-cache"), "npm cache", DeletionVerdict.Safe, "Downloads again when needed. Run: npm cache clean --force"),
-            new(Path.Combine(local, "pip", "Cache"), "pip cache", DeletionVerdict.Safe, "Downloads again when needed. Run: pip cache purge"),
-            new(Path.Combine(user, ".nuget", "packages"), "NuGet packages", DeletionVerdict.Safe, "Downloads again when needed. Run: dotnet nuget locals all --clear"),
+            new(Path.Combine(local, "npm-cache"), "npm cache", DeletionVerdict.Safe, "Downloads again when needed. Clean it under \"More ways to free space\" on this page."),
+            new(Path.Combine(local, "pip", "Cache"), "pip cache", DeletionVerdict.Safe, "Downloads again when needed. Clean it under \"More ways to free space\" on this page."),
+            new(Path.Combine(user, ".nuget", "packages"), "NuGet packages", DeletionVerdict.Safe, "Downloads again when needed. Clean it under \"More ways to free space\" on this page."),
             new(Path.Combine(user, ".gradle", "caches"), "Gradle cache", DeletionVerdict.Safe, "Downloads again on the next build. Close Android Studio, then delete this folder."),
             new(Path.Combine(user, ".android", "avd"), "Android emulators", DeletionVerdict.Review, "Each virtual device holds its own apps and data. Remove unused ones in Android Studio."),
             new(Path.Combine(user, ".ollama", "models"), "Ollama AI models", DeletionVerdict.Review, "Can be downloaded again. Run: ollama list, then ollama rm <model>"),
@@ -340,7 +340,7 @@ public class DeletionAdvisor : IDeletionAdvisor
         bool isLarge = size >= options.LargeFileBytes;
 
         if (file.Name.Equals("hiberfil.sys", StringComparison.OrdinalIgnoreCase))
-            return Advice(DeletionVerdict.Review, "Used by hibernation and Fast Startup. To free it, run as administrator: powercfg /h off", canRecycle: false);
+            return Advice(DeletionVerdict.Review, "Used by hibernation and Fast Startup. Free it under \"More ways to free space\" on this page.", canRecycle: false);
         if (file.Attributes.HasFlag(FileAttributes.System))
             return isLarge ? Advice(DeletionVerdict.Keep, "Windows system file.") : null;
         if (IrreplaceableExtensions.Contains(extension) || file.Name.Equals("wallet.dat", StringComparison.OrdinalIgnoreCase))
@@ -490,7 +490,7 @@ public class DeletionAdvisor : IDeletionAdvisor
             throw new IOException($"'{item.FullPath}' was kept because its original is gone or changed.");
     }
 
-    internal static string FormatBytes(long bytes)
+    public static string FormatBytes(long bytes)
     {
         string[] suffixes = { "B", "KB", "MB", "GB", "TB" };
         int i = 0;

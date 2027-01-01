@@ -493,35 +493,7 @@ public class SystemCleaner : ISystemCleaner
             });
         }
 
-        // Edge browser cache
-        var edgeCache = Path.Combine(localAppData, @"Microsoft\Edge\User Data\Default\Cache\Cache_Data");
-        if (Directory.Exists(edgeCache))
-        {
-            list.Add(new JunkCategoryItem
-            {
-                Id = "edge_cache",
-                Name = "Microsoft Edge Web Cache",
-                Description = "Temporary offline web cache files stored by Microsoft Edge.",
-                CategoryType = "Browser",
-                TargetPaths = new() { edgeCache },
-                Risk = ActionRisk.Safe
-            });
-        }
-
-        // Chrome browser cache
-        var chromeCache = Path.Combine(localAppData, @"Google\Chrome\User Data\Default\Cache\Cache_Data");
-        if (Directory.Exists(chromeCache))
-        {
-            list.Add(new JunkCategoryItem
-            {
-                Id = "chrome_cache",
-                Name = "Google Chrome Web Cache",
-                Description = "Temporary offline web cache files stored by Google Chrome.",
-                CategoryType = "Browser",
-                TargetPaths = new() { chromeCache },
-                Risk = ActionRisk.Safe
-            });
-        }
+        list.AddRange(BrowserCaches.Find(localAppData));
 
         return list;
     }
