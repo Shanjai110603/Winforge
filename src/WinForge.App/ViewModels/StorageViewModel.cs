@@ -83,8 +83,43 @@ public partial class StorageViewModel : ObservableObject
     [ObservableProperty]
     private bool _hasResults;
 
+    [ObservableProperty]
+    private ObservableCollection<StorageNode> _folders = new();
+
+    [ObservableProperty]
+    private string _currentFolderText = string.Empty;
+
+    [ObservableProperty]
+    private bool _canGoUp;
+
+    // The folders opened so far, from the scanned folder down to the one on screen.
+    private readonly Stack<StorageNode> _openFolders = new();
+
+    public void OpenFolder(StorageNode folder)
+    {
+        if (folder.Children.Count == 0) return;
+        _openFolders.Push(folder);
+        ShowCurrentFolder();
+    }
+
     [RelayCommand]
-    public async Task AnalyzeAsync()
+    private void GoUp()
+    {
+        if (_openFolders.Count < 2) return;
+        _openFolders.Pop();
+        ShowCurrentFolder();
+    }
+
+    private void ShowCurrentFolder()
+    {
+        var folder = _openFolders.Peek();
+        Folders = new ObservableCollection<StorageNode>(folder.Children);
+        CurrentFolderText = $"{folder.FullPath}  |  {folder.FormattedSize}, of which {FormatBytes(folder.OwnFilesBytes)} in files directly here";
+        CanGoUp = _openFolders.Count > 1;
+    }
+
+    [RelayCommand(IncludeCancelCommand = true)]
+    public async Task AnalyzeAsync(CancellationToken cancellationToken)
     {
         if (string.IsNullOrWhiteSpace(SelectedPath) || !Directory.Exists(SelectedPath))
         {
@@ -94,16 +129,27 @@ public partial class StorageViewModel : ObservableObject
 
         IsAnalyzing = true;
         ProgressText = $"Analyzing {SelectedPath}...";
+        bool hadResults = HasResults;
         HasResults = false;
+        bool finished = false;
 
         try
         {
+            // Files go by far faster than the screen can show them.
+            var lastUpdate = System.Diagnostics.Stopwatch.StartNew();
             var progress = new Progress<(int count, string path)>(p =>
             {
+                if (finished || lastUpdate.ElapsedMilliseconds < 200) return;
+                lastUpdate.Restart();
                 ProgressText = $"Scanned {p.count:N0} files... {p.path}";
             });
 
-            var result = await _storageAnalyzer.AnalyzeDirectoryAsync(SelectedPath, maxDepth: 3, progress);
+            var result = await _storageAnalyzer.AnalyzeDirectoryAsync(SelectedPath, maxDepth: int.MaxValue, progress, cancellationToken);
+            finished = true;
+
+            _openFolders.Clear();
+            _openFolders.Push(result.RootNode!);
+            ShowCurrentFolder();
 
             TotalSizeFormatted = result.FormattedTotalSize;
             TotalFiles = result.TotalFileCount;
@@ -128,10 +174,17 @@ public partial class StorageViewModel : ObservableObject
             HasDevJunk = result.DeveloperJunkFolders.Count > 0;
             HasResults = true;
 
-            ProgressText = $"Analysis complete in {result.ScanDuration.TotalSeconds:F1}s. Total: {result.FormattedTotalSize} across {result.TotalFileCount:N0} files.";
+            ProgressText = result.Summary;
+        }
+        catch (OperationCanceledException)
+        {
+            finished = true;
+            HasResults = hadResults;
+            ProgressText = hadResults ? "Scan cancelled. The results below are from the previous scan." : "Scan cancelled.";
         }
         catch (Exception ex)
         {
+            finished = true;
             ProgressText = $"Analysis error: {ex.Message}";
         }
         finally

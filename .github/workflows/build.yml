@@ -31,6 +31,19 @@ jobs:
         shell: powershell
         run: .\scripts\find_space_hogs.ps1
 
+  full-drive-scan:
+    runs-on: windows-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: 8.0.x
+      - name: App scanners on the whole system drive
+        env:
+          WINFORGE_FULL_SCAN: 1
+        run: dotnet test tests/WinForge.Core.Tests/WinForge.Core.Tests.csproj --nologo --filter FullDriveScan --logger "console;verbosity=detailed"
+
   windows:
     runs-on: windows-latest
     timeout-minutes: 30

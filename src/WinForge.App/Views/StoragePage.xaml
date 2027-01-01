@@ -115,7 +115,9 @@
                 <ProgressBar IsIndeterminate="{x:Bind ViewModel.IsAnalyzing, Mode=OneWay}"
                              Visibility="{x:Bind ViewModel.IsAnalyzing, Mode=OneWay}"/>
                 <TextBlock Text="{x:Bind ViewModel.ProgressText, Mode=OneWay}"
-                           Style="{StaticResource CaptionTextBlockStyle}" Opacity="0.8"/>
+                           Style="{StaticResource CaptionTextBlockStyle}" Opacity="0.8" TextWrapping="Wrap"/>
+                <Button Content="Cancel scan" Command="{x:Bind ViewModel.AnalyzeCancelCommand}"
+                        Visibility="{x:Bind ViewModel.IsAnalyzing, Mode=OneWay}"/>
             </StackPanel>
 
             <!-- Deletion Advisor -->
@@ -257,6 +259,42 @@
                 </GridView>
             </StackPanel>
 
+            <!-- Biggest folders -->
+            <StackPanel Spacing="12" Visibility="{x:Bind ViewModel.HasResults, Mode=OneWay}">
+                <TextBlock Text="Biggest Folders" Style="{StaticResource SubtitleTextBlockStyle}" FontWeight="SemiBold"/>
+                <StackPanel Orientation="Horizontal" Spacing="12">
+                    <Button Content="Up" Command="{x:Bind ViewModel.GoUpCommand}" IsEnabled="{x:Bind ViewModel.CanGoUp, Mode=OneWay}"/>
+                    <TextBlock Text="{x:Bind ViewModel.CurrentFolderText, Mode=OneWay}" VerticalAlignment="Center" Opacity="0.8"/>
+                </StackPanel>
+
+                <Border Background="{ThemeResource CardBackgroundFillColorDefaultBrush}"
+                        BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}" BorderThickness="1"
+                        CornerRadius="8" Padding="12">
+                    <ListView ItemsSource="{x:Bind ViewModel.Folders, Mode=OneWay}" SelectionMode="None" MaxHeight="420"
+                              IsItemClickEnabled="True" ItemClick="Folder_ItemClick">
+                        <ListView.ItemTemplate>
+                            <DataTemplate x:DataType="storage:StorageNode">
+                                <Grid ColumnSpacing="16" Padding="4,8">
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="*"/>
+                                        <ColumnDefinition Width="120"/>
+                                        <ColumnDefinition Width="90"/>
+                                        <ColumnDefinition Width="Auto"/>
+                                    </Grid.ColumnDefinitions>
+                                    <StackPanel Grid.Column="0" VerticalAlignment="Center">
+                                        <TextBlock Text="{x:Bind Name}" FontWeight="SemiBold" TextTrimming="CharacterEllipsis"/>
+                                        <TextBlock Text="{x:Bind Details}" Opacity="0.6" FontSize="11" TextWrapping="Wrap"/>
+                                    </StackPanel>
+                                    <ProgressBar Grid.Column="1" Value="{x:Bind PercentageOfParent}" Maximum="100" VerticalAlignment="Center"/>
+                                    <TextBlock Grid.Column="2" Text="{x:Bind FormattedSize}" FontWeight="Bold" VerticalAlignment="Center" HorizontalAlignment="Right"/>
+                                    <Button Grid.Column="3" Content="Show" Tag="{x:Bind FullPath}" Click="OpenLocation_Click" VerticalAlignment="Center"/>
+                                </Grid>
+                            </DataTemplate>
+                        </ListView.ItemTemplate>
+                    </ListView>
+                </Border>
+            </StackPanel>
+
             <!-- Top 50 Largest Space Hogs -->
             <StackPanel Spacing="12" Visibility="{x:Bind ViewModel.HasResults, Mode=OneWay}">
                 <TextBlock Text="Top Largest Space Hogs" Style="{StaticResource SubtitleTextBlockStyle}" FontWeight="SemiBold"/>
@@ -272,6 +310,7 @@
                                         <ColumnDefinition Width="Auto"/>
                                         <ColumnDefinition Width="*"/>
                                         <ColumnDefinition Width="120"/>
+                                        <ColumnDefinition Width="Auto"/>
                                     </Grid.ColumnDefinitions>
 
                                     <FontIcon Grid.Column="0" Glyph="&#xE8A5;" FontSize="18" VerticalAlignment="Center" Foreground="{ThemeResource AccentTextFillColorPrimaryBrush}"/>
@@ -282,6 +321,7 @@
                                     </StackPanel>
 
                                     <TextBlock Grid.Column="2" Text="{x:Bind FormattedSize}" VerticalAlignment="Center" HorizontalAlignment="Right" FontWeight="Bold"/>
+                                    <Button Grid.Column="3" Content="Show" Tag="{x:Bind FullPath}" Click="OpenLocation_Click" VerticalAlignment="Center"/>
                                 </Grid>
                             </DataTemplate>
                         </ListView.ItemTemplate>

@@ -43,6 +43,11 @@ public sealed partial class StoragePage : Page
         if (sender is Button { Tag: string path }) Advisor.OpenLocation(path);
     }
 
+    private void Folder_ItemClick(object sender, ItemClickEventArgs e)
+    {
+        if (e.ClickedItem is WinForge.Core.Storage.StorageNode folder) ViewModel.OpenFolder(folder);
+    }
+
     private void QuickPath_Click(object sender, RoutedEventArgs e)
     {
         if (sender is Button btn && btn.Tag is string tag)

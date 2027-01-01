@@ -31,11 +31,13 @@ Found by reading the code. Nothing here has been measured on a user's PC.
   It covers issues 3 to 6 for large files and known locations. The engine is `DeletionAdvisor`; it uses fixed rules, runs
   only on the PC, preselects nothing, and never calls a file safe just because it is old.
 
-## Phase 1: show the truth
+## Phase 1: show the truth (done)
 
 - Count unreadable folders and say so next to the total (1).
 - Show the folder tree, largest first, with a "Hidden" label (2, 4).
-- Count online-only files as zero and explain the WinSxS number (8, 9).
+- Count online-only files as zero and explain the WinSxS number (8, 9). Hard-linked files are explained, not subtracted:
+  finding them means opening every file, which makes a scan much slower.
+- For a whole drive, show the scan total beside the used space Windows reports.
 - Add a Cancel button (10).
 
 Done when the total plus the "could not read" note explains the used space Windows reports, and a scan of C: can be stopped.
