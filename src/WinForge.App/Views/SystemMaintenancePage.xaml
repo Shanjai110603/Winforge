@@ -179,6 +179,27 @@
                         </Grid>
                     </Border>
                 </Grid>
+
+                <!-- Repair Windows Card -->
+                <Border Background="{ThemeResource CardBackgroundFillColorDefaultBrush}"
+                        BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}" BorderThickness="1"
+                        CornerRadius="8" Padding="16">
+                    <Grid ColumnSpacing="12">
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="*"/>
+                            <ColumnDefinition Width="Auto"/>
+                        </Grid.ColumnDefinitions>
+
+                        <StackPanel Grid.Column="0" Spacing="4">
+                            <TextBlock Text="Repair Windows files" FontWeight="Bold"/>
+                            <TextBlock Text="Finds and replaces damaged Windows files with DISM and SFC. Try this if Windows crashes or parts of it stopped working."
+                                       Opacity="0.7" FontSize="12" TextWrapping="Wrap"/>
+                        </StackPanel>
+
+                        <Button Grid.Column="1" VerticalAlignment="Center" Content="Repair..."
+                                Command="{x:Bind ViewModel.RepairWindowsCommand}"/>
+                    </Grid>
+                </Border>
             </StackPanel>
 
             <!-- Drive File Table Integrity & CHKDSK Diagnostics -->

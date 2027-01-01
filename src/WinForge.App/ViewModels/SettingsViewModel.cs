@@ -87,23 +87,11 @@ public partial class SettingsViewModel : ObservableObject
         });
 
         // Apply Windows OS integrations
-        if (StartWithWindows)
-        {
-            _startupManager.EnableStartup(delayed: true);
-        }
-        else
-        {
-            _startupManager.DisableStartup();
-        }
-
-        if (EnableExplorerContextMenu)
-        {
-            _contextMenuManager.Register();
-        }
-        else
-        {
-            _contextMenuManager.Unregister();
-        }
+        var problems = new List<string>();
+        var startup = StartWithWindows ? _startupManager.EnableStartup(delayed: true) : _startupManager.DisableStartup();
+        if (!startup.Success) problems.Add(startup.ErrorMessage ?? startup.Message);
+        var menu = EnableExplorerContextMenu ? _contextMenuManager.Register() : _contextMenuManager.Unregister();
+        if (!menu.Success) problems.Add(menu.ErrorMessage ?? menu.Message);
 
         var mainWindow = App.MainWindow as MainWindow;
         mainWindow?.ApplyAppearance(_settingsManager.Appearance);
@@ -111,6 +99,7 @@ public partial class SettingsViewModel : ObservableObject
         var shortcut = UniversalSearchHotkey.Trim();
         var result = _searchHotkey.Set(shortcut);
         mainWindow?.ShowSearchShortcut(result.Success ? shortcut : string.Empty);
-        StatusMessage = result.Success ? "Saved." : $"Saved, but the search shortcut does not work: {result.Message}";
+        if (!result.Success) problems.Add($"The search shortcut does not work: {result.Message}");
+        StatusMessage = problems.Count == 0 ? "Saved." : $"Saved, but: {string.Join(" ", problems)}";
     }
 }

@@ -188,6 +188,31 @@ public partial class SystemMaintenanceViewModel : ObservableObject
     }
 
     [RelayCommand]
+    public async Task RepairWindowsAsync()
+    {
+        if (!await _confirmation.ConfirmAsync(new ActionPreview
+            {
+                Title = "Repair Windows files?",
+                Explanation = "Windows checks its own files and replaces damaged ones. This often takes 15 to 45 minutes and may download files. Your documents are not touched.",
+                Risk = ActionRisk.Review
+            }, "Repair")) return;
+
+        var result = await Task.Run(WindowsRepair.Start); // Waits while Windows asks for permission
+        StatusMessage = result.Success ? result.Message : result.ErrorMessage ?? result.Message;
+        if (!result.Success) return;
+
+        await _auditRepository.InsertAsync(new AuditEntry
+        {
+            ModuleId = "system_maintenance",
+            ActionId = "repair_windows",
+            Target = "Windows system files",
+            DetailsJson = "{}",
+            RiskLevel = ActionRisk.Review,
+            Status = "Started"
+        });
+    }
+
+    [RelayCommand]
     public async Task RestartExplorerAsync()
     {
         IsBusy = true;

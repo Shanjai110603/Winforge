@@ -110,7 +110,7 @@ public partial class CommandPaletteViewModel : ObservableObject
         AddNavigationCommand("Files", "File Intelligence Studio", "Regex bulk rename, partial/full SHA-256 duplicate finder", "\uE8B7");
         AddNavigationCommand("Apps", "Applications & Deep Uninstall", "Installed programs, and what they leave behind", "\uE71D");
         AddNavigationCommand("Performance", "Process & RAM Manager", "Real-time process monitor, working set RAM trimming, kill tree", "\uE9D9");
-        AddNavigationCommand("System", "System Maintenance & Fix My PC", "DISM Component Store, SFC integrity, temporary files cleanup", "\uE90F");
+        AddNavigationCommand("System", "System Maintenance & Fix My PC", "Repair Windows files with DISM and SFC, delete temporary files", "\uE90F");
         AddNavigationCommand("Input", "Input Studio", "Low-level keyboard and mouse button remapping, chord layers", "\uE961");
         AddNavigationCommand("Windows", "Window Manager & Workspaces", "Multi-zone snap layouts, Always-on-Top pinning, workspaces", "\uE737");
         AddNavigationCommand("Clipboard", "Clipboard Studio", "History of copied text, kept in memory only", "\uF0E3");

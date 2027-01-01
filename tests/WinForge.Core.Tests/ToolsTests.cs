@@ -31,6 +31,15 @@ public class ToolsTests : IDisposable
     }
 
     [Fact]
+    public void WindowsRepair_RunsBothToolsFromTheSystemFolder()
+    {
+        var arguments = WinForge.Core.Maintenance.WindowsRepair.GetArguments("S");
+        Assert.StartsWith("/d /s /c \"", arguments); // With /s, cmd removes only the outer quotes
+        Assert.EndsWith("& pause\"", arguments);
+        Assert.True(arguments.IndexOf("Dism.exe", StringComparison.Ordinal) < arguments.IndexOf("sfc.exe", StringComparison.Ordinal));
+    }
+
+    [Fact]
     public void CommandLine_IsSplitLikeWindowsDoes()
     {
         Assert.Equal(new[] { @"C:\Program Files\WinForge.App.exe", "--analyze", @"D:\My Files" }, CommandLine.Split(@"""C:\Program Files\WinForge.App.exe""  --analyze ""D:\My Files"""));
