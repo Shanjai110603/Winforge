@@ -8,6 +8,29 @@ permissions:
   contents: read
 
 jobs:
+  space-report:
+    runs-on: windows-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - name: Space report finds hidden and old files (Windows PowerShell 5.1)
+        shell: powershell
+        run: |
+          $dir = Join-Path $env:RUNNER_TEMP "hogs"
+          New-Item -ItemType Directory "$dir\secret\deep" -Force | Out-Null
+          $file = "$dir\secret\deep\forgotten.bin"
+          fsutil file createnew $file 3000000 | Out-Null
+          (Get-Item "$dir\secret").Attributes = "Hidden,Directory"
+          $item = Get-Item $file
+          $item.CreationTime = $item.LastAccessTime = $item.LastWriteTime = (Get-Date).AddYears(-2)
+          $out = & .\scripts\find_space_hogs.ps1 -Path $dir -MinFileMB 1 -MinFolderMB 1 *>&1 | Out-String -Width 400
+          $out
+          if ($out -notmatch "yes.*forgotten\.bin") { throw "Hidden old file was not reported" }
+          if (-not (Test-Path $file)) { throw "The report must not delete anything" }
+      - name: Space report on the whole system drive
+        shell: powershell
+        run: .\scripts\find_space_hogs.ps1
+
   windows:
     runs-on: windows-latest
     timeout-minutes: 30
