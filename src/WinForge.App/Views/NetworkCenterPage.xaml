@@ -118,8 +118,8 @@
                     </ScrollViewer>
                 </TabViewItem>
 
-                <!-- TAB 2: App Bandwidth Meter -->
-                <TabViewItem Header="📊 Who's Hogging My Internet?" IsClosable="False">
+                <!-- TAB 2: Connections per app -->
+                <TabViewItem Header="📊 Apps Using the Internet" IsClosable="False">
                     <Grid RowSpacing="12" Padding="0,16,0,0">
                         <Grid.RowDefinitions>
                             <RowDefinition Height="Auto"/>
@@ -127,22 +127,22 @@
                         </Grid.RowDefinitions>
 
                         <Grid Grid.Row="0">
-                            <TextBlock Text="Top applications currently consuming network traffic."
-                                       Style="{StaticResource BodyTextBlockStyle}" Opacity="0.7" VerticalAlignment="Center"/>
-                            <Button Content="Refresh Bandwidth" HorizontalAlignment="Right"
-                                    Command="{x:Bind ViewModel.RefreshBandwidthCommand}"/>
+                            <TextBlock Text="Apps with the most open internet connections. Many connections does not always mean much data: for that, open Resource Monitor."
+                                       Style="{StaticResource BodyTextBlockStyle}" Opacity="0.7" VerticalAlignment="Center"
+                                       TextWrapping="Wrap" Margin="0,0,110,0"/>
+                            <Button Content="Refresh" HorizontalAlignment="Right"
+                                    Command="{x:Bind ViewModel.RefreshAppConnectionsCommand}"/>
                         </Grid>
 
-                        <ListView Grid.Row="1" ItemsSource="{x:Bind ViewModel.AppBandwidthList, Mode=OneWay}" SelectionMode="None">
+                        <ListView Grid.Row="1" ItemsSource="{x:Bind ViewModel.AppConnections, Mode=OneWay}" SelectionMode="None">
                             <ListView.ItemTemplate>
-                                <DataTemplate x:DataType="net:AppBandwidthItem">
+                                <DataTemplate x:DataType="net:AppConnectionsItem">
                                     <Border Background="{ThemeResource CardBackgroundFillColorDefaultBrush}"
                                             BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}" BorderThickness="1"
                                             CornerRadius="8" Padding="14" Margin="0,0,0,8">
                                         <Grid ColumnSpacing="16">
                                             <Grid.ColumnDefinitions>
                                                 <ColumnDefinition Width="200"/>
-                                                <ColumnDefinition Width="140"/>
                                                 <ColumnDefinition Width="140"/>
                                                 <ColumnDefinition Width="*"/>
                                             </Grid.ColumnDefinitions>
@@ -152,19 +152,11 @@
                                                 <TextBlock Text="Process" Opacity="0.6" Style="{StaticResource CaptionTextBlockStyle}"/>
                                             </StackPanel>
 
-                                            <StackPanel Grid.Column="1">
-                                                <TextBlock Text="{x:Bind FormattedDownload}" FontWeight="SemiBold" Foreground="{ThemeResource SystemAccentColor}"/>
-                                                <TextBlock Text="Estimated Download" Opacity="0.6" Style="{StaticResource CaptionTextBlockStyle}"/>
-                                            </StackPanel>
+                                            <TextBlock Grid.Column="1" Text="{x:Bind FormattedCount}" FontWeight="SemiBold" VerticalAlignment="Center"/>
 
-                                            <StackPanel Grid.Column="2">
-                                                <TextBlock Text="{x:Bind FormattedUpload}" FontWeight="SemiBold"/>
-                                                <TextBlock Text="Estimated Upload" Opacity="0.6" Style="{StaticResource CaptionTextBlockStyle}"/>
-                                            </StackPanel>
-
-                                            <StackPanel Grid.Column="3" VerticalAlignment="Center">
+                                            <StackPanel Grid.Column="2" VerticalAlignment="Center">
                                                 <ProgressBar Value="{x:Bind PercentageOfTotal}" Maximum="100" Height="8"/>
-                                                <TextBlock Text="{x:Bind PercentageOfTotal, Mode=OneWay}" Opacity="0.6"
+                                                <TextBlock Text="{x:Bind FormattedShare}" Opacity="0.6"
                                                            Style="{StaticResource CaptionTextBlockStyle}" HorizontalAlignment="Right"/>
                                             </StackPanel>
                                         </Grid>

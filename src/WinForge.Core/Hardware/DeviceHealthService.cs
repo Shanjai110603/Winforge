@@ -49,7 +49,7 @@ public class DeviceHealthService : IDeviceHealthService
                 int designCapacity = 0;
                 int fullCapacity = 0;
                 int currentCapacity = 0;
-                string chemistry = "Li-ion";
+                string chemistry = "Unknown";
                 string powerState = "AC Connected";
                 bool isCharging = false;
                 int? cycleCount = null;
@@ -62,8 +62,16 @@ public class DeviceHealthService : IDeviceHealthService
                     foreach (var obj in searcher.Get())
                     {
                         hasBattery = true;
-                        if (obj["Chemistry"] != null)
-                            chemistry = obj["Chemistry"].ToString() ?? "Li-ion";
+                        chemistry = obj["Chemistry"]?.ToString() switch
+                        {
+                            "3" => "Lead acid",
+                            "4" => "NiCd",
+                            "5" => "NiMH",
+                            "6" => "Li-ion",
+                            "7" => "Zinc-air",
+                            "8" => "Li-polymer",
+                            _ => "Unknown"
+                        };
 
                         if (obj["EstimatedRunTime"] != null && int.TryParse(obj["EstimatedRunTime"].ToString(), out var mins) && mins < 71582)
                         {
@@ -72,7 +80,7 @@ public class DeviceHealthService : IDeviceHealthService
 
                         if (obj["BatteryStatus"] != null && ushort.TryParse(obj["BatteryStatus"].ToString(), out var status))
                         {
-                            // Status: 1 = Other, 2 = Unknown, 3 = Fully Charged, 4 = Low, 5 = Critical, 6 = Charging, 7 = Charging and High, 8 = Charging and Low, 9 = Undefined, 10 = Partially Charged
+                            // Status: 1 = Discharging, 2 = On AC power, 3 = Fully Charged, 4 = Low, 5 = Critical, 6 = Charging, 7 = Charging and High, 8 = Charging and Low, 9 = Undefined, 10 = Partially Charged
                             if (status is 6 or 7 or 8)
                             {
                                 isCharging = true;
@@ -82,7 +90,7 @@ public class DeviceHealthService : IDeviceHealthService
                             {
                                 powerState = "Fully Charged (AC Connected)";
                             }
-                            else if (status is 1 or 2 or 10)
+                            else if (status is 1 or 4 or 5)
                             {
                                 powerState = "Discharging";
                             }
@@ -160,9 +168,9 @@ public class DeviceHealthService : IDeviceHealthService
                 }
 
                 // Calculate wear and health
-                double healthPct = 100.0;
+                double healthPct = 0;
                 double wearPct = 0.0;
-                HealthRating rating = HealthRating.Good;
+                HealthRating rating = HealthRating.Unknown;
                 string friendlyDesc;
 
                 if (designCapacity > 0 && fullCapacity > 0)
@@ -193,7 +201,7 @@ public class DeviceHealthService : IDeviceHealthService
                 }
                 else
                 {
-                    friendlyDesc = "Battery is active and operational.";
+                    friendlyDesc = "This battery does not report its capacity, so its wear is unknown.";
                 }
 
                 return new BatteryHealthInfo
@@ -233,79 +241,57 @@ public class DeviceHealthService : IDeviceHealthService
 
             try
             {
-                // Query root\wmi for MSStorageDriver_FailurePredictStatus (SMART prediction)
-                var smartStatusMap = new Dictionary<string, bool>(StringComparer.OrdinalIgnoreCase);
+                // What the drive itself predicts. Windows lists it by hardware id.
+                var predictions = new List<(string Instance, bool WillFail)>();
                 try
                 {
-                    using var smartSearcher = new ManagementObjectSearcher(@"root\wmi", "SELECT * FROM MSStorageDriver_FailurePredictStatus");
-                    foreach (var obj in smartSearcher.Get())
+                    using var searcher = new ManagementObjectSearcher(@"root\wmi", "SELECT InstanceName, PredictFailure FROM MSStorageDriver_FailurePredictStatus");
+                    foreach (var obj in searcher.Get())
                     {
-                        var instanceName = obj["InstanceName"]?.ToString() ?? string.Empty;
-                        var predictFailure = obj["PredictFailure"] != null && (bool)obj["PredictFailure"];
-                        smartStatusMap[instanceName] = predictFailure;
+                        if (obj["PredictFailure"] is bool willFail) predictions.Add((obj["InstanceName"]?.ToString() ?? string.Empty, willFail));
                     }
                 }
-                catch { }
+                catch (Exception ex) when (ex is ManagementException or UnauthorizedAccessException or COMException) { } // Needs administrator rights, and many NVMe drives do not have it
 
-                // Query Win32_DiskDrive
-                using (var driveSearcher = new ManagementObjectSearcher("SELECT * FROM Win32_DiskDrive"))
+                // What Windows thinks of each drive, by drive number.
+                var windowsHealth = new Dictionary<string, int>();
+                try
                 {
-                    int index = 0;
-                    foreach (var obj in driveSearcher.Get())
+                    using var searcher = new ManagementObjectSearcher(@"root\Microsoft\Windows\Storage", "SELECT DeviceId, HealthStatus FROM MSFT_PhysicalDisk");
+                    foreach (var obj in searcher.Get())
                     {
-                        var model = obj["Model"]?.ToString()?.Trim() ?? $"Disk #{index}";
-                        var deviceId = obj["DeviceID"]?.ToString() ?? $"\\\\.\\PHYSICALDRIVE{index}";
-                        var iface = obj["InterfaceType"]?.ToString() ?? "SCSI / NVMe";
-                        var rawStatus = obj["Status"]?.ToString() ?? "OK";
-                        double sizeGb = 0;
-
-                        if (obj["Size"] != null && ulong.TryParse(obj["Size"].ToString(), out var sizeBytes))
-                        {
-                            sizeGb = Math.Round((double)sizeBytes / (1024 * 1024 * 1024), 1);
-                        }
-
-                        // Determine SMART health rating
-                        bool hasFailureWarning = rawStatus.Equals("Pred Fail", StringComparison.OrdinalIgnoreCase) ||
-                                                 smartStatusMap.Any(k => k.Value);
-
-                        HealthRating rating = hasFailureWarning ? HealthRating.Critical : HealthRating.Good;
-                        string friendly = hasFailureWarning
-                            ? "🔴 SMART Predictive Failure! Drive may fail soon — backup data immediately."
-                            : "🟢 Drive is healthy. No SMART read/write anomalies detected.";
-
-                        results.Add(new DriveSmartHealthInfo
-                        {
-                            DriveIndex = index++,
-                            DeviceName = deviceId,
-                            Model = model,
-                            InterfaceType = iface,
-                            SizeGb = sizeGb,
-                            SmartStatus = hasFailureWarning ? "Failing" : "Healthy",
-                            LifeRemainingPercent = hasFailureWarning ? 15 : 99,
-                            Rating = rating,
-                            FriendlyStatus = friendly
-                        });
+                        if (obj["DeviceId"]?.ToString() is { } id && obj["HealthStatus"] != null) windowsHealth[id] = Convert.ToInt32(obj["HealthStatus"]);
                     }
                 }
+                catch (Exception ex) when (ex is ManagementException or UnauthorizedAccessException or COMException) { }
 
-                // If no drives found via WMI, fallback to DriveInfo
-                if (results.Count == 0)
+                using var driveSearcher = new ManagementObjectSearcher("SELECT * FROM Win32_DiskDrive");
+                foreach (var obj in driveSearcher.Get())
                 {
-                    var systemDrive = DriveInfo.GetDrives().FirstOrDefault(d => d.IsReady && d.Name.StartsWith("C", StringComparison.OrdinalIgnoreCase));
-                    if (systemDrive != null)
+                    var index = Convert.ToInt32(obj["Index"] ?? results.Count);
+                    var hardwareId = obj["PNPDeviceID"]?.ToString();
+                    bool? willFail = null;
+                    foreach (var prediction in predictions)
                     {
-                        results.Add(new DriveSmartHealthInfo
-                        {
-                            DriveIndex = 0,
-                            DeviceName = systemDrive.Name,
-                            Model = $"System Volume ({systemDrive.VolumeLabel})",
-                            InterfaceType = "NTFS Drive",
-                            SizeGb = Math.Round((double)systemDrive.TotalSize / (1024 * 1024 * 1024), 1),
-                            SmartStatus = "Healthy",
-                            Rating = HealthRating.Good,
-                            FriendlyStatus = "🟢 Primary volume is operational."
-                        });
+                        if (!string.IsNullOrEmpty(hardwareId) && prediction.Instance.StartsWith(hardwareId, StringComparison.OrdinalIgnoreCase)) willFail = prediction.WillFail;
                     }
+
+                    var (status, rating, friendly) = RateDrive(
+                        obj["Status"]?.ToString(),
+                        windowsHealth.TryGetValue(index.ToString(), out var health) ? health : null,
+                        willFail);
+
+                    results.Add(new DriveSmartHealthInfo
+                    {
+                        DriveIndex = index,
+                        DeviceName = obj["DeviceID"]?.ToString() ?? string.Empty,
+                        Model = obj["Model"]?.ToString()?.Trim() ?? $"Disk #{index}",
+                        InterfaceType = obj["InterfaceType"]?.ToString() ?? "Unknown",
+                        SizeGb = ulong.TryParse(obj["Size"]?.ToString(), out var bytes) ? Math.Round(bytes / (1024.0 * 1024 * 1024), 1) : 0,
+                        SmartStatus = status,
+                        Rating = rating,
+                        FriendlyStatus = friendly
+                    });
                 }
             }
             catch (Exception ex)
@@ -322,6 +308,21 @@ public class DeviceHealthService : IDeviceHealthService
 
             return (IReadOnlyList<DriveSmartHealthInfo>)results;
         }, ct);
+    }
+
+    /// <summary>Only says "Healthy" if Windows or the drive said so.</summary>
+    /// <param name="basicStatus">Win32_DiskDrive.Status</param>
+    /// <param name="windowsHealth">MSFT_PhysicalDisk.HealthStatus: 0 healthy, 1 warning, 2 unhealthy</param>
+    /// <param name="willFail">The drive's own failure prediction</param>
+    public static (string Status, HealthRating Rating, string Explanation) RateDrive(string? basicStatus, int? windowsHealth, bool? willFail)
+    {
+        if (willFail == true || windowsHealth == 2 || string.Equals(basicStatus, "Pred Fail", StringComparison.OrdinalIgnoreCase))
+            return ("Failing", HealthRating.Critical, "🔴 This drive may fail soon. Back up your files now.");
+        if (windowsHealth == 1)
+            return ("Warning", HealthRating.Warning, "🟡 Windows reports a problem with this drive. Back up your files.");
+        if (windowsHealth == 0 || willFail == false)
+            return ("Healthy", HealthRating.Good, "🟢 Windows reports no problems with this drive.");
+        return ("Unknown", HealthRating.Unknown, "Windows does not report the health of this drive.");
     }
 
     public async Task<RamTopologyInfo> GetRamTopologyAsync(CancellationToken ct = default)
@@ -348,7 +349,7 @@ public class DeviceHealthService : IDeviceHealthService
                 foreach (var obj in searcher.Get())
                 {
                     var slot = obj["DeviceLocator"]?.ToString() ?? obj["BankLabel"]?.ToString() ?? $"DIMM {stickIdx}";
-                    var mfg = obj["Manufacturer"]?.ToString()?.Trim() ?? "Standard";
+                    var mfg = obj["Manufacturer"]?.ToString()?.Trim() ?? "Unknown maker";
                     var part = obj["PartNumber"]?.ToString()?.Trim() ?? string.Empty;
                     double capGb = 0;
                     int speed = 0;
@@ -363,15 +364,20 @@ public class DeviceHealthService : IDeviceHealthService
                         speed = spd;
                     }
 
-                    string memType = "DDR4 / DDR5";
+                    string memType = "Unknown type";
                     if (obj["SMBIOSMemoryType"] != null && int.TryParse(obj["SMBIOSMemoryType"].ToString(), out var smbiosType))
                     {
                         memType = smbiosType switch
                         {
-                            26 => "DDR4",
-                            34 => "DDR5",
                             24 => "DDR3",
-                            _ => "DDR4 / DDR5"
+                            26 => "DDR4",
+                            27 => "LPDDR",
+                            28 => "LPDDR2",
+                            29 => "LPDDR3",
+                            30 => "LPDDR4",
+                            34 => "DDR5",
+                            35 => "LPDDR5",
+                            _ => "Unknown type"
                         };
                     }
 
@@ -389,31 +395,22 @@ public class DeviceHealthService : IDeviceHealthService
             }
             catch { }
 
-            // If WMI query yielded no sticks (e.g. inside a VM), create synthetic summary
-            if (sticks.Count == 0 && totalPhysGb > 0)
+            int totalSlots = 0;
+            try
             {
-                sticks.Add(new RamStickInfo
-                {
-                    Slot = "System Memory Pool",
-                    CapacityGb = totalPhysGb,
-                    SpeedMhz = 3200,
-                    Manufacturer = "System Host",
-                    MemoryType = "DDR4"
-                });
+                using var searcher = new ManagementObjectSearcher("SELECT MemoryDevices FROM Win32_PhysicalMemoryArray");
+                foreach (var obj in searcher.Get()) totalSlots += Convert.ToInt32(obj["MemoryDevices"] ?? 0);
             }
-
-            bool isDual = sticks.Count >= 2;
-            string status = isDual ? "🟢 Dual-Channel Memory Active (High Performance)." : "🟢 Normal Memory Operation.";
+            catch { }
 
             return new RamTopologyInfo
             {
                 TotalPhysicalGb = totalPhysGb,
                 AvailableGb = availPhysGb,
                 InstalledSticks = sticks,
-                TotalSlots = Math.Max(sticks.Count, 4),
-                IsDualChannel = isDual,
-                Rating = HealthRating.Good,
-                FriendlyStatus = status
+                TotalSlots = totalSlots,
+                Rating = HealthRating.Unknown,
+                FriendlyStatus = sticks.Count == 0 ? "This PC does not report its memory modules." : $"{sticks.Count} memory module(s) installed."
             };
         }, ct);
     }
@@ -422,11 +419,11 @@ public class DeviceHealthService : IDeviceHealthService
     {
         return await Task.Run(() =>
         {
-            string cpuName = "x64 Processor";
-            int physCores = Environment.ProcessorCount / 2;
+            string cpuName = "Unknown processor";
+            int physCores = 0;
             int logCores = Environment.ProcessorCount;
-            double baseGhz = 2.4;
-            double curGhz = 2.4;
+            double baseGhz = 0;
+            double curGhz = 0;
             int? tempC = null;
             bool isThrottling = false;
 
@@ -466,8 +463,8 @@ public class DeviceHealthService : IDeviceHealthService
             }
             catch { }
 
-            HealthRating rating = HealthRating.Good;
-            string status = "🟢 CPU operating within normal thermal limits.";
+            HealthRating rating = HealthRating.Unknown;
+            string status = "This PC does not report its temperature.";
 
             if (tempC.HasValue)
             {
@@ -480,14 +477,19 @@ public class DeviceHealthService : IDeviceHealthService
                 else if (tempC.Value >= 78)
                 {
                     rating = HealthRating.Warning;
-                    status = $"🟡 CPU is warm ({tempC.Value}°C). High load detected.";
+                    status = $"🟡 CPU is warm ({tempC.Value}°C).";
+                }
+                else
+                {
+                    rating = HealthRating.Good;
+                    status = $"🟢 CPU temperature is normal ({tempC.Value}°C).";
                 }
             }
 
             return new CpuThermalInfo
             {
                 CpuName = cpuName,
-                PhysicalCores = Math.Max(1, physCores),
+                PhysicalCores = physCores,
                 LogicalCores = logCores,
                 BaseClockGhz = baseGhz,
                 CurrentClockGhz = curGhz > 0 ? curGhz : baseGhz,
@@ -557,7 +559,7 @@ public class DeviceHealthService : IDeviceHealthService
 
         string headline = overallRating switch
         {
-            HealthRating.Excellent => "🟢 All hardware components are in excellent condition.",
+            HealthRating.Excellent => "🟢 No hardware problems were reported.",
             HealthRating.Good => "🟢 Hardware is operating normally with minor expected wear.",
             HealthRating.Degraded => "🟡 Hardware shows signs of wear or elevated load.",
             _ => "🔴 Critical hardware condition detected! Immediate attention recommended."

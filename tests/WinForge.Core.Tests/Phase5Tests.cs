@@ -2,6 +2,7 @@ using WinForge.Common.Enums;
 using WinForge.Core.Automation;
 using WinForge.Core.Events;
 using WinForge.Core.Plugins;
+using WinForge.Core.Profiles;
 using WinForge.Core.Security;
 using WinForge.Core.Startup;
 using Xunit;
@@ -15,7 +16,7 @@ public class AutomationEngineTests
 
     public AutomationEngineTests()
     {
-        _service = new AutomationEngineService(_eventBus);
+        _service = new AutomationEngineService(_eventBus, profiles: new ProfileService(new FakePowerMode(), _eventBus));
     }
 
     [Fact]
@@ -76,6 +77,7 @@ public class AutomationEngineTests
     [Fact]
     public async Task ProcessTriggerAsync_ExecutesProcessStartTrigger()
     {
+        await _service.ToggleWorkflowAsync("rule-gaming-tuner"); // Off until the user wants it
         int executed = await _service.ProcessTriggerAsync(TriggerType.ProcessStarted, "steam.exe");
         Assert.True(executed >= 1);
 

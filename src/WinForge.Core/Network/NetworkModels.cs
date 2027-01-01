@@ -82,24 +82,19 @@ public class SavedWifiProfile
     public string? RevealedPassword { get; set; }
 }
 
-public class AppBandwidthItem
+/// <summary>
+/// How many internet connections a program has open. Windows only tells administrators how much
+/// data each program moves, so no speed is given.
+/// </summary>
+public class AppConnectionsItem
 {
     public int ProcessId { get; init; }
     public string ProcessName { get; init; } = string.Empty;
-    public long DownloadBytesPerSec { get; init; }
-    public long UploadBytesPerSec { get; init; }
-    public int ActiveSocketCount { get; init; }
-    public double PercentageOfTotal { get; set; }
+    public int ConnectionCount { get; init; }
+    public double PercentageOfTotal { get; init; }
 
-    public string FormattedDownload => FormatSpeed(DownloadBytesPerSec);
-    public string FormattedUpload => FormatSpeed(UploadBytesPerSec);
-
-    private static string FormatSpeed(long bytesPerSec)
-    {
-        if (bytesPerSec < 1024) return $"{bytesPerSec} B/s";
-        if (bytesPerSec < 1024 * 1024) return $"{bytesPerSec / 1024.0:F1} KB/s";
-        return $"{bytesPerSec / (1024.0 * 1024.0):F1} MB/s";
-    }
+    public string FormattedCount => ConnectionCount == 1 ? "1 connection" : $"{ConnectionCount} connections";
+    public string FormattedShare => $"{PercentageOfTotal:F0}% of all";
 }
 
 public class NetworkDoctorResult

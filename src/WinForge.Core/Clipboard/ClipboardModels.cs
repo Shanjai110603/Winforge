@@ -31,13 +31,13 @@ public class ClipboardItem
     public string Text { get; set; } = string.Empty;
     public string MaskedText { get; set; } = string.Empty;
     public string Format { get; init; } = "Text";
-    public DateTime Timestamp { get; init; } = DateTime.UtcNow;
+    public DateTime Timestamp { get; set; } = DateTime.UtcNow;
     public bool IsSensitive { get; set; }
     public SensitiveDataType SensitiveType { get; set; } = SensitiveDataType.None;
     public bool IsPinned { get; set; }
     public bool IsMasked { get; set; }
 
     public string DisplayText => (IsSensitive && IsMasked) ? MaskedText : Text;
-    public string FormattedTime => Timestamp.ToString("HH:mm:ss");
+    public string FormattedTime => Timestamp.ToLocalTime().ToString("HH:mm:ss");
     public int CharacterCount => Text.Length;
 }

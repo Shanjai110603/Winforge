@@ -4,6 +4,7 @@ using System.Net.NetworkInformation;
 using System.Runtime.InteropServices;
 using WinForge.Common.Models;
 using WinForge.Core.Events;
+using WinForge.Core.Hardware;
 using WinForge.Database.Repositories;
 
 namespace WinForge.App.Services;
@@ -20,6 +21,7 @@ public class SystemMonitoringService : ISystemMonitoringService, IDisposable
 {
     private readonly IEventBus _eventBus;
     private readonly IResourceHistoryRepository _historyRepo;
+    private readonly IGpuUsageReader _gpu;
     private Timer? _timer;
     private long _lastBytesReceived;
     private long _lastBytesSent;
@@ -36,10 +38,11 @@ public class SystemMonitoringService : ISystemMonitoringService, IDisposable
 
     public SystemMetrics CurrentMetrics { get; private set; } = new();
 
-    public SystemMonitoringService(IEventBus eventBus, IResourceHistoryRepository historyRepo)
+    public SystemMonitoringService(IEventBus eventBus, IResourceHistoryRepository historyRepo, IGpuUsageReader gpu)
     {
         _eventBus = eventBus;
         _historyRepo = historyRepo;
+        _gpu = gpu;
         InitBaseline();
     }
 
@@ -155,7 +158,7 @@ public class SystemMonitoringService : ISystemMonitoringService, IDisposable
             CpuPercent = Math.Round(cpu, 1),
             RamUsedGb = Math.Round(ramUsed, 2),
             RamTotalGb = Math.Round(ramTotal, 2),
-            GpuPercent = Math.Round(Math.Min(100.0, cpu * 0.45), 1),
+            GpuPercent = _gpu.Read() is { } gpu ? Math.Round(gpu, 1) : null,
             DiskActivePercent = Math.Round(diskPct, 1),
             DiskUsedGb = Math.Round(diskUsed, 1),
             DiskTotalGb = Math.Round(diskTotal, 1),
@@ -191,7 +194,7 @@ public class SystemMonitoringService : ISystemMonitoringService, IDisposable
     {
         if (!GetSystemTimes(out var idle, out var kernel, out var user))
         {
-            return 15.0; // fallback
+            return 0;
         }
 
         var idleDiff = idle - _prevIdleTime;
@@ -219,7 +222,7 @@ public class SystemMonitoringService : ISystemMonitoringService, IDisposable
             return (totalGb - availGb, totalGb);
         }
 
-        return (8.0, 16.0); // fallback
+        return (0, 0);
     }
 
     private (double downMbps, double upMbps, double downBps, double upBps, string formatted, string adapterName) CalculateNetworkUsage()

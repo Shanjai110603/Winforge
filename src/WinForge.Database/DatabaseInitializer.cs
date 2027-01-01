@@ -28,6 +28,12 @@ public class DatabaseInitializer : IDatabaseInitializer
         ConnectionString = $"Data Source={DatabasePath}";
     }
 
+    public DatabaseInitializer(string databasePath)
+    {
+        DatabasePath = databasePath;
+        ConnectionString = $"Data Source={DatabasePath}";
+    }
+
     public SqliteConnection CreateConnection()
     {
         var conn = new SqliteConnection(ConnectionString);

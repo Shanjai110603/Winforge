@@ -112,10 +112,10 @@ public partial class CommandPaletteViewModel : ObservableObject
         AddNavigationCommand("System", "System Maintenance & Fix My PC", "DISM Component Store, SFC integrity, temporary files cleanup", "\uE90F");
         AddNavigationCommand("Input", "Input Studio", "Low-level keyboard and mouse button remapping, chord layers", "\uE961");
         AddNavigationCommand("Windows", "Window Manager & Workspaces", "Multi-zone snap layouts, Always-on-Top pinning, workspaces", "\uE737");
-        AddNavigationCommand("Clipboard", "Clipboard Studio", "Searchable local encrypted clipboard history with image support", "\uF0E3");
+        AddNavigationCommand("Clipboard", "Clipboard Studio", "History of copied text, kept in memory only", "\uF0E3");
         AddNavigationCommand("Media", "Media Studio & Screen Tools", "Area screen capture, local OCR text extraction, lossless compression", "\uE722");
         AddNavigationCommand("Developer", "Developer Center", "Zero-latency JSON/XML formatting, JWT inspector, Base64 converter", "\uE7BE");
-        AddNavigationCommand("Network", "Network Diagnostics & Tools", "1-Click Internet Doctor, App bandwidth usage, DNS presets, Wi-Fi keys", "\uE88B");
+        AddNavigationCommand("Network", "Network Diagnostics & Tools", "1-Click Internet Doctor, apps using the internet, DNS presets, Wi-Fi keys", "\uE88B");
         AddNavigationCommand("Security", "Security Health & Shield Monitor", "Antivirus, Firewall, BitLocker audit, and unsigned process detector", "\uE72E");
         AddNavigationCommand("Logs", "Smart Log Monitor (Event Viewer)", "Translates crashes, BSODs, and hardware warnings into plain English", "\uE7BA");
         AddNavigationCommand("VirtualMachines", "Virtual Machine & Safe Sandbox Studio", "Zero-risk disposable sandbox, WSL Linux distros, and Hyper-V VMs", "\uE7F4");
@@ -140,7 +140,7 @@ public partial class CommandPaletteViewModel : ObservableObject
             {
                 var b = await _deviceHealthService.GetBatteryHealthAsync();
                 if (!b.HasBattery) return ActionResult.Ok(b.FriendlyStatus);
-                return ActionResult.Ok($"Battery Health: {b.BatteryHealthPercent:F1}% ({b.WearLevelPercent:F1}% Wear) • Cycles: {b.CycleCount ?? 0} • {b.FriendlyStatus}");
+                return ActionResult.Ok($"{b.FormattedHealthPercent} • Cycles: {b.CycleCount?.ToString() ?? "not reported"} • {b.FriendlyStatus}");
             }
         });
 
@@ -163,15 +163,15 @@ public partial class CommandPaletteViewModel : ObservableObject
         _builtinCommands.Add(new PaletteItem
         {
             Id = "cmd:storage:smart",
-            Title = "Check Drive SMART Health & Temperatures",
-            Subtitle = "Queries predictive failure alerts, NVMe wear levels, and drive condition",
+            Title = "Check Drive Health",
+            Subtitle = "Shows what Windows and each drive report about its condition",
             Category = "Device Health",
             IconGlyph = "\uEDA2",
             Risk = ActionRisk.Safe,
             ActionToExecute = async () =>
             {
                 var drives = await _deviceHealthService.GetDrivesHealthAsync();
-                var msg = string.Join(" | ", drives.Select(d => $"{d.Model}: {d.SmartStatus} ({d.FormattedTemperature})"));
+                var msg = string.Join(" | ", drives.Select(d => $"{d.Model}: {d.SmartStatus}"));
                 return ActionResult.Ok(msg);
             }
         });
@@ -179,15 +179,15 @@ public partial class CommandPaletteViewModel : ObservableObject
         _builtinCommands.Add(new PaletteItem
         {
             Id = "cmd:ram:inspect",
-            Title = "Inspect RAM Slots & Channel Topology",
-            Subtitle = "Displays physical stick layout, clock speeds, and dual-channel status",
+            Title = "Inspect RAM Modules",
+            Subtitle = "Shows total memory, current use and installed modules",
             Category = "Device Health",
             IconGlyph = "\uE9D9",
             Risk = ActionRisk.Safe,
             ActionToExecute = async () =>
             {
                 var ram = await _deviceHealthService.GetRamTopologyAsync();
-                return ActionResult.Ok($"RAM: {ram.TotalPhysicalGb} GB Total ({ram.UsedPercent:F1}% Used) • {ram.ChannelMode} • {ram.InstalledSticks.Count} stick(s) installed.");
+                return ActionResult.Ok($"RAM: {ram.TotalPhysicalGb} GB Total ({ram.UsedPercent:F1}% Used) • {ram.FormattedSlots}.");
             }
         });
 

@@ -1,18 +1,62 @@
 using System.Collections.ObjectModel;
 using CommunityToolkit.Mvvm.ComponentModel;
 using CommunityToolkit.Mvvm.Input;
+using Microsoft.UI.Dispatching;
+using WinForge.App.Services;
+using WinForge.Common.Enums;
+using WinForge.Common.Models;
 using WinForge.Core.Automation;
 
 namespace WinForge.App.ViewModels;
+
+/// <summary>One entry of the "When" or "Do" list, with an example of what to type next to it.</summary>
+public record TriggerChoice(TriggerType Type, string Label, string Example)
+{
+    public override string ToString() => Label;
+}
+
+public record ActionChoice(ActionType Type, string Label, string Example)
+{
+    public override string ToString() => Label;
+}
 
 public partial class AutomationStudioViewModel : ObservableObject
 {
     private readonly IAutomationEngineService _automationService;
 
-    public AutomationStudioViewModel(IAutomationEngineService automationService)
+    private readonly IConfirmationService _confirmation;
+
+    public IReadOnlyList<TriggerChoice> TriggerChoices { get; } = new TriggerChoice[]
+    {
+        new(TriggerType.BatteryThreshold, "Battery drops to (%)", "15"),
+        new(TriggerType.ProcessStarted, "Program starts", "steam.exe"),
+        new(TriggerType.ProcessExited, "Program closes", "steam.exe"),
+        new(TriggerType.TimeSchedule, "Every day at", "18:00"),
+        new(TriggerType.NetworkConnected, "Network connects", "Network name, empty for any"),
+        new(TriggerType.Manual, "Only when I run it", "Nothing to enter")
+    };
+
+    public IReadOnlyList<ActionChoice> ActionChoices { get; } = new ActionChoice[]
+    {
+        new(ActionType.SwitchProfile, "Switch profile", "Battery, Balanced, Performance"),
+        new(ActionType.ShowNotification, "Show notification", "Text to show"),
+        new(ActionType.LaunchApplication, "Open program or file", @"C:\Apps\app.exe"),
+        new(ActionType.PurgeTempCache, "Delete old temporary files", "Nothing to enter"),
+        new(ActionType.KillProcess, "Force close program", "app.exe"),
+        new(ActionType.RunPowerShellScript, "Run PowerShell script", @"C:\Scripts\task.ps1")
+    };
+
+    public AutomationStudioViewModel(IAutomationEngineService automationService, IConfirmationService confirmation)
     {
         _automationService = automationService;
+        _confirmation = confirmation;
+        _newTrigger = TriggerChoices[0];
+        _newAction = ActionChoices[0];
         RefreshWorkflows();
+
+        // Rules also run on their own, from another thread.
+        var dispatcher = DispatcherQueue.GetForCurrentThread();
+        _automationService.WorkflowsChanged += () => dispatcher.TryEnqueue(ReloadWorkflows);
     }
 
     [ObservableProperty]
@@ -27,6 +71,12 @@ public partial class AutomationStudioViewModel : ObservableObject
     [RelayCommand]
     public void RefreshWorkflows()
     {
+        ReloadWorkflows();
+        StatusMessage = $"{Workflows.Count} rules, {ActiveWorkflowCount} turned on. Rules run while WinForge is open or in the tray.";
+    }
+
+    private void ReloadWorkflows()
+    {
         Workflows.Clear();
         int active = 0;
         foreach (var rule in _automationService.GetWorkflows())
@@ -35,7 +85,6 @@ public partial class AutomationStudioViewModel : ObservableObject
             if (rule.IsEnabled) active++;
         }
         ActiveWorkflowCount = active;
-        StatusMessage = $"Loaded {Workflows.Count} workflows ({active} currently active).";
     }
 
     [RelayCommand]
@@ -44,20 +93,19 @@ public partial class AutomationStudioViewModel : ObservableObject
         if (rule == null) return;
         var res = await _automationService.ToggleWorkflowAsync(rule.Id);
         StatusMessage = res.Message;
-        RefreshWorkflows();
     }
 
     [ObservableProperty]
     private string _newWorkflowName = string.Empty;
 
     [ObservableProperty]
-    private string _newTriggerType = "BatteryThreshold";
+    private TriggerChoice _newTrigger;
 
     [ObservableProperty]
     private string _newTriggerValue = "15";
 
     [ObservableProperty]
-    private string _newActionType = "SwitchProfile";
+    private ActionChoice _newAction;
 
     [ObservableProperty]
     private string _newActionValue = "Battery";
@@ -71,39 +119,43 @@ public partial class AutomationStudioViewModel : ObservableObject
             return;
         }
 
-        if (!Enum.TryParse<WinForge.Core.Automation.TriggerType>(NewTriggerType, true, out var trigType))
-            trigType = WinForge.Core.Automation.TriggerType.BatteryThreshold;
-
-        if (!Enum.TryParse<WinForge.Core.Automation.ActionType>(NewActionType, true, out var actType))
-            actType = WinForge.Core.Automation.ActionType.SwitchProfile;
-
+        var trigger = new TriggerDefinition { Type = NewTrigger.Type, TargetValue = NewTriggerValue.Trim() };
+        var action = new ActionDefinition { Type = NewAction.Type, ParameterValue = NewActionValue.Trim() };
         var rule = new WorkflowRule
         {
             Id = $"rule-user-{Guid.NewGuid():N}",
             Name = NewWorkflowName.Trim(),
-            Description = $"User-defined workflow: On {trigType} ({NewTriggerValue}) -> {actType} ({NewActionValue}).",
+            Description = action.DisplayText,
             IsEnabled = true,
-            Trigger = new TriggerDefinition { Type = trigType, TargetValue = NewTriggerValue },
-            Actions = new List<ActionDefinition>
-            {
-                new() { Type = actType, ParameterValue = NewActionValue }
-            }
+            Trigger = trigger,
+            Actions = new List<ActionDefinition> { action }
         };
 
         var res = await _automationService.AddWorkflowAsync(rule);
         StatusMessage = res.Message;
-        NewWorkflowName = string.Empty;
-        RefreshWorkflows();
+        if (res.Success) NewWorkflowName = string.Empty;
     }
 
     [RelayCommand]
     public async Task RunWorkflowAsync(WorkflowRule rule)
     {
         if (rule == null) return;
-        StatusMessage = $"Triggering workflow '{rule.Name}'...";
+        if (rule.IsRisky && !await _confirmation.ConfirmAsync(new ActionPreview
+            {
+                Title = $"Run '{rule.Name}' now?",
+                Explanation = "This rule does the following:",
+                Risk = ActionRisk.Review,
+                IsReversible = false,
+                AffectedItems = rule.Actions.Select(a => a.DisplayText).ToList()
+            }, "Run"))
+        {
+            StatusMessage = "Cancelled. The rule was not run.";
+            return;
+        }
+
+        StatusMessage = $"Running '{rule.Name}'...";
         var res = await _automationService.ExecuteWorkflowAsync(rule.Id);
         StatusMessage = res.Message;
-        RefreshWorkflows();
     }
 
     [RelayCommand]
@@ -112,6 +164,5 @@ public partial class AutomationStudioViewModel : ObservableObject
         if (rule == null) return;
         var res = await _automationService.DeleteWorkflowAsync(rule.Id);
         StatusMessage = res.Message;
-        RefreshWorkflows();
     }
 }

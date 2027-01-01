@@ -16,6 +16,20 @@ public sealed partial class AutomationStudioPage : Page
         InitializeComponent();
     }
 
+    private void Trigger_SelectionChanged(object sender, SelectionChangedEventArgs e)
+    {
+        if (e.AddedItems.FirstOrDefault() is not TriggerChoice choice || choice == ViewModel.NewTrigger) return;
+        ViewModel.NewTrigger = choice;
+        ViewModel.NewTriggerValue = string.Empty;
+    }
+
+    private void Action_SelectionChanged(object sender, SelectionChangedEventArgs e)
+    {
+        if (e.AddedItems.FirstOrDefault() is not ActionChoice choice || choice == ViewModel.NewAction) return;
+        ViewModel.NewAction = choice;
+        ViewModel.NewActionValue = string.Empty;
+    }
+
     private void RunRule_Click(object sender, RoutedEventArgs e)
     {
         if (sender is FrameworkElement elem && elem.DataContext is WorkflowRule rule)

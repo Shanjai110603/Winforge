@@ -87,6 +87,7 @@ public partial class App : Application
         services.AddSingleton<ISettingsManager, SettingsManager>();
 
         // System Monitoring
+        services.AddSingleton<WinForge.Core.Hardware.IGpuUsageReader, WinForge.Core.Hardware.GpuUsageReader>();
         services.AddSingleton<ISystemMonitoringService, SystemMonitoringService>();
 
         // Phase 1 Engines
@@ -119,6 +120,7 @@ public partial class App : Application
         // Phase 3 Engines
         services.AddSingleton<WinForge.Core.Applications.IAppManagerService, WinForge.Core.Applications.AppManagerService>();
         services.AddSingleton<WinForge.Core.Clipboard.IClipboardStudioService, WinForge.Core.Clipboard.ClipboardStudioService>();
+        services.AddSingleton<WinForge.Core.Clipboard.IClipboardMonitor, WinForge.Core.Clipboard.ClipboardMonitor>();
         services.AddSingleton<WinForge.Core.Media.IMediaStudioService, WinForge.Core.Media.MediaStudioService>();
         services.AddSingleton<WinForge.Core.Media.IScreenColorPickerService, WinForge.Core.Media.ScreenColorPickerService>();
 
@@ -129,6 +131,18 @@ public partial class App : Application
         services.AddSingleton<WinForge.Core.Privacy.IPrivacyService, WinForge.Core.Privacy.PrivacyService>();
 
         // Phase 5 Engines
+        services.AddSingleton<WinForge.Core.Profiles.IPowerModeController, WinForge.Core.Profiles.WindowsPowerModeController>();
+        services.AddSingleton<WinForge.Core.Profiles.IProfileService>(p => new WinForge.Core.Profiles.ProfileService(
+            p.GetRequiredService<WinForge.Core.Profiles.IPowerModeController>(),
+            p.GetRequiredService<IEventBus>(),
+            Enum.TryParse<WinForge.Common.Enums.ProfileType>(p.GetRequiredService<ISettingsManager>().General.LastProfile, out var last) ? last : null));
+        services.AddSingleton<WinForge.Core.Automation.IAutomationRuleStore, AutomationRuleRepository>();
+        services.AddSingleton<WinForge.Core.Automation.IAutomationSignals>(_ => new WinForge.Core.Automation.WindowsAutomationSignals(
+            () => global::Windows.Networking.Connectivity.NetworkInformation.GetInternetConnectionProfile()?.ProfileName));
+        services.AddSingleton(p => new WinForge.Core.Automation.AutomationTriggerMonitor(
+            p.GetRequiredService<WinForge.Core.Automation.IAutomationEngineService>(),
+            p.GetRequiredService<WinForge.Core.Automation.IAutomationSignals>(),
+            ex => Log.Warning(ex, "Automation check failed")));
         services.AddSingleton<WinForge.Core.Automation.IAutomationEngineService, WinForge.Core.Automation.AutomationEngineService>();
         services.AddSingleton<WinForge.Core.Plugins.IPluginManagerService, WinForge.Core.Plugins.PluginManagerService>();
         services.AddSingleton<WinForge.Core.Startup.IStartupManagerService, WinForge.Core.Startup.StartupManagerService>();
@@ -172,6 +186,21 @@ public partial class App : Application
         services.AddSingleton<GamingCenterViewModel>();
     }
 
+    private static void StartBackgroundFeatures()
+    {
+        var events = Services.GetRequiredService<IEventBus>();
+        var settings = Services.GetRequiredService<ISettingsManager>();
+        var audit = Services.GetRequiredService<IAuditRepository>();
+        events.Subscribe<AuditLoggedEvent>(e => audit.Insert(e.Entry));
+        events.Subscribe<ProfileActivatedEvent>(e => settings.UpdateGeneral(g => g with { LastProfile = e.ProfileType.ToString() }));
+
+        Services.GetRequiredService<WinForge.Core.Automation.AutomationTriggerMonitor>().Start();
+        if (settings.General.RecordClipboard && !Services.GetRequiredService<WinForge.Core.Clipboard.IClipboardMonitor>().Start())
+        {
+            Log.Warning("Windows did not allow clipboard history to start");
+        }
+    }
+
     protected override void OnLaunched(LaunchActivatedEventArgs args)
     {
         try
@@ -194,6 +223,7 @@ public partial class App : Application
             var notifService = Services.GetRequiredService<INotificationService>();
             notifService.Initialize();
             Services.GetRequiredService<StorageGrowthMonitor>().Start();
+            StartBackgroundFeatures();
 
             // Initialize System Tray
             var trayService = Services.GetRequiredService<ISystemTrayService>();

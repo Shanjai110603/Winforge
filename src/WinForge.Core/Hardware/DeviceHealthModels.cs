@@ -31,8 +31,11 @@ public class BatteryHealthInfo
     public HealthRating Rating { get; init; } = HealthRating.Unknown;
     public string FriendlyStatus { get; init; } = "No battery detected (Desktop system).";
 
-    public string FormattedWearLevel => $"{WearLevelPercent:F1}% Wear";
-    public string FormattedHealthPercent => $"{BatteryHealthPercent:F1}% Health";
+    /// <summary>False if the battery does not report its capacity, so wear cannot be worked out.</summary>
+    public bool IsHealthKnown => DesignCapacityMWh > 0 && FullChargeCapacityMWh > 0;
+
+    public string FormattedWearLevel => IsHealthKnown ? $"{WearLevelPercent:F1}% Wear" : "Wear not reported";
+    public string FormattedHealthPercent => IsHealthKnown ? $"{BatteryHealthPercent:F1}% Health" : "Health not reported";
 }
 
 public class DriveSmartHealthInfo
@@ -42,12 +45,12 @@ public class DriveSmartHealthInfo
     public string Model { get; init; } = string.Empty;
     public string InterfaceType { get; init; } = "NVMe / SATA";
     public double SizeGb { get; init; }
-    public string SmartStatus { get; init; } = "Healthy";
+    public string SmartStatus { get; init; } = "Unknown";
     public int? TemperatureCelsius { get; init; }
     public int? LifeRemainingPercent { get; init; }
     public int? PowerOnHours { get; init; }
-    public HealthRating Rating { get; init; } = HealthRating.Good;
-    public string FriendlyStatus { get; init; } = "Healthy";
+    public HealthRating Rating { get; init; } = HealthRating.Unknown;
+    public string FriendlyStatus { get; init; } = "Windows does not report the health of this drive.";
     public string FormattedTemperature => TemperatureCelsius.HasValue ? $"{TemperatureCelsius.Value}°C" : "N/A";
 }
 
@@ -58,9 +61,9 @@ public class RamStickInfo
     public int SpeedMhz { get; init; }
     public string Manufacturer { get; init; } = string.Empty;
     public string PartNumber { get; init; } = string.Empty;
-    public string MemoryType { get; init; } = "DDR4 / DDR5";
+    public string MemoryType { get; init; } = "Unknown type";
 
-    public string FormattedSummary => $"{CapacityGb:F0} GB {MemoryType} @ {SpeedMhz} MHz ({Manufacturer})";
+    public string FormattedSummary => $"{CapacityGb:F0} GB {MemoryType}{(SpeedMhz > 0 ? $" @ {SpeedMhz} MHz" : string.Empty)} ({Manufacturer})";
 }
 
 public class RamTopologyInfo
@@ -71,9 +74,10 @@ public class RamTopologyInfo
     public double UsedPercent => TotalPhysicalGb > 0 ? (UsedGb / TotalPhysicalGb) * 100.0 : 0;
     public IReadOnlyList<RamStickInfo> InstalledSticks { get; init; } = Array.Empty<RamStickInfo>();
     public int SlotsUsed => InstalledSticks.Count;
+    /// <summary>0 if the PC does not report it.</summary>
     public int TotalSlots { get; init; }
-    public bool IsDualChannel { get; init; }
-    public string ChannelMode => IsDualChannel ? "Dual Channel" : (SlotsUsed > 2 ? "Multi Channel" : "Single Channel");
+    public string FormattedSlots => SlotsUsed == 0 ? "modules not reported"
+        : TotalSlots >= SlotsUsed ? $"{SlotsUsed} of {TotalSlots} slots used" : $"{SlotsUsed} module(s) installed";
     public HealthRating Rating { get; init; } = HealthRating.Good;
     public string FriendlyStatus { get; init; } = "Normal Memory Operation";
 }
@@ -87,8 +91,8 @@ public class CpuThermalInfo
     public double CurrentClockGhz { get; init; }
     public int? TemperatureCelsius { get; init; }
     public bool IsThrottling { get; init; }
-    public HealthRating Rating { get; init; } = HealthRating.Good;
-    public string FriendlyStatus { get; init; } = "Normal Temperature";
+    public HealthRating Rating { get; init; } = HealthRating.Unknown;
+    public string FriendlyStatus { get; init; } = "This PC does not report its temperature.";
     public string FormattedTemperature => TemperatureCelsius.HasValue ? $"{TemperatureCelsius.Value}°C" : "N/A";
 }
 

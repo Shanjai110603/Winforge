@@ -176,6 +176,8 @@ public interface IResourceHistoryRepository
 
 public class ResourceHistoryRepository : IResourceHistoryRepository
 {
+    private const double UnknownGpu = -1; // The column does not allow nulls
+
     private readonly IDatabaseInitializer _db;
 
     public ResourceHistoryRepository(IDatabaseInitializer db)
@@ -195,7 +197,7 @@ public class ResourceHistoryRepository : IResourceHistoryRepository
         cmd.Parameters.AddWithValue("@cpu", metrics.CpuPercent);
         cmd.Parameters.AddWithValue("@ramU", metrics.RamUsedGb);
         cmd.Parameters.AddWithValue("@ramT", metrics.RamTotalGb);
-        cmd.Parameters.AddWithValue("@gpu", metrics.GpuPercent);
+        cmd.Parameters.AddWithValue("@gpu", metrics.GpuPercent ?? UnknownGpu);
         cmd.Parameters.AddWithValue("@disk", metrics.DiskActivePercent);
         cmd.Parameters.AddWithValue("@down", metrics.NetworkDownloadMbps);
         cmd.Parameters.AddWithValue("@up", metrics.NetworkUploadMbps);
@@ -222,7 +224,7 @@ public class ResourceHistoryRepository : IResourceHistoryRepository
                 CpuPercent = reader.GetDouble(1),
                 RamUsedGb = reader.GetDouble(2),
                 RamTotalGb = reader.GetDouble(3),
-                GpuPercent = reader.GetDouble(4),
+                GpuPercent = reader.GetDouble(4) is var gpu && gpu == UnknownGpu ? null : gpu,
                 DiskActivePercent = reader.GetDouble(5),
                 NetworkDownloadMbps = reader.GetDouble(6),
                 NetworkUploadMbps = reader.GetDouble(7),

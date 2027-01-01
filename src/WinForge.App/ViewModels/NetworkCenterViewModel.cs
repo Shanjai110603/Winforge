@@ -27,7 +27,7 @@ public partial class NetworkCenterViewModel : ObservableObject
     private ObservableCollection<NetworkAdapterDetails> _adapters = new();
 
     [ObservableProperty]
-    private ObservableCollection<AppBandwidthItem> _appBandwidthList = new();
+    private ObservableCollection<AppConnectionsItem> _appConnections = new();
 
     [ObservableProperty]
     private ObservableCollection<SavedWifiProfile> _wifiProfiles = new();
@@ -68,7 +68,7 @@ public partial class NetworkCenterViewModel : ObservableObject
     {
         await RefreshConnectionsAsync();
         await RefreshAdaptersAsync();
-        await RefreshBandwidthAsync();
+        await RefreshAppConnectionsAsync();
         await RefreshWifiProfilesAsync();
     }
 
@@ -85,13 +85,13 @@ public partial class NetworkCenterViewModel : ObservableObject
     }
 
     [RelayCommand]
-    public async Task RefreshBandwidthAsync()
+    public async Task RefreshAppConnectionsAsync()
     {
         try
         {
-            var list = await _networkService.GetAppBandwidthUsageAsync();
-            AppBandwidthList.Clear();
-            foreach (var b in list) AppBandwidthList.Add(b);
+            var list = await _networkService.GetAppConnectionsAsync();
+            AppConnections.Clear();
+            foreach (var b in list) AppConnections.Add(b);
         }
         catch { }
     }

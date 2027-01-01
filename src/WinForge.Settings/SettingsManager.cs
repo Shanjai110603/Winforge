@@ -9,6 +9,9 @@ public record GeneralSettings
     public bool MinimizeToTray { get; init; } = true;
     public bool CloseToTray { get; init; } = true;
     public bool EnableExplorerContextMenu { get; init; } = false;
+    /// <summary>Keep copied text in Clipboard Studio. It stays in memory and is never written to disk.</summary>
+    public bool RecordClipboard { get; init; } = true;
+    public string LastProfile { get; init; } = string.Empty;
     public string Language { get; init; } = "en-US";
     public bool TelemetryEnabled { get; init; } = false; // Spec §118: Strictly default OFF
 }

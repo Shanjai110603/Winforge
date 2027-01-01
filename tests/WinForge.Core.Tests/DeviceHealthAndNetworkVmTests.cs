@@ -30,7 +30,7 @@ public class DeviceHealthAndNetworkVmTests
     }
 
     [Fact]
-    public void RamTopology_DualChannel_IdentifiedCorrectly()
+    public void RamTopology_ReportsSlotsAndUse()
     {
         var sticks = new List<RamStickInfo>
         {
@@ -43,12 +43,11 @@ public class DeviceHealthAndNetworkVmTests
             TotalPhysicalGb = 32,
             AvailableGb = 16,
             InstalledSticks = sticks,
-            TotalSlots = 4,
-            IsDualChannel = true
+            TotalSlots = 4
         };
 
         Assert.Equal(2, topo.SlotsUsed);
-        Assert.Equal("Dual Channel", topo.ChannelMode);
+        Assert.Equal("2 of 4 slots used", topo.FormattedSlots);
         Assert.Equal(50.0, topo.UsedPercent);
         Assert.Equal("16 GB DDR5 @ 5600 MHz (Crucial)", sticks[0].FormattedSummary);
     }

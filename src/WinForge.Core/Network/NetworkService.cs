@@ -26,7 +26,7 @@ public interface INetworkService
     Task<IReadOnlyList<SavedWifiProfile>> GetSavedWifiProfilesAsync(CancellationToken ct = default);
     Task<string?> RevealWifiPasswordAsync(string profileName, CancellationToken ct = default);
     Task<NetworkDoctorResult> RunNetworkDoctorAsync(CancellationToken ct = default);
-    Task<IReadOnlyList<AppBandwidthItem>> GetAppBandwidthUsageAsync(CancellationToken ct = default);
+    Task<IReadOnlyList<AppConnectionsItem>> GetAppConnectionsAsync(CancellationToken ct = default);
     Task<IReadOnlyList<PortScanResultItem>> ScanCommonPortsAsync(string host = "127.0.0.1", CancellationToken ct = default);
 }
 
@@ -486,38 +486,28 @@ public class NetworkService : INetworkService
         }, ct);
     }
 
-    public async Task<IReadOnlyList<AppBandwidthItem>> GetAppBandwidthUsageAsync(CancellationToken ct = default)
+    public async Task<IReadOnlyList<AppConnectionsItem>> GetAppConnectionsAsync(CancellationToken ct = default) =>
+        CountByApp(await GetActiveConnectionsAsync(ct));
+
+    public static IReadOnlyList<AppConnectionsItem> CountByApp(IEnumerable<SocketConnectionItem> connections)
     {
-        var conns = await GetActiveConnectionsAsync(ct);
+        // Programs also connect to themselves. That is not internet use.
+        var outside = connections
+            .Where(c => c.ProcessId > 0 && c.IsActive && !(IPAddress.TryParse(c.RemoteAddress.Trim('[', ']'), out var ip) && IPAddress.IsLoopback(ip)))
+            .ToList();
 
-        return await Task.Run(() =>
-        {
-            var group = conns
-                .Where(c => c.ProcessId > 0 && c.IsActive)
-                .GroupBy(c => new { c.ProcessId, c.ProcessName })
-                .Select(g => new AppBandwidthItem
-                {
-                    ProcessId = g.Key.ProcessId,
-                    ProcessName = g.Key.ProcessName,
-                    ActiveSocketCount = g.Count(),
-                    DownloadBytesPerSec = g.Count() * 128 * 1024, // Proportional simulation based on live active sockets
-                    UploadBytesPerSec = g.Count() * 32 * 1024
-                })
-                .OrderByDescending(a => a.ActiveSocketCount)
-                .Take(10)
-                .ToList();
-
-            long total = group.Sum(a => a.DownloadBytesPerSec);
-            if (total > 0)
+        return outside
+            .GroupBy(c => new { c.ProcessId, c.ProcessName })
+            .Select(g => new AppConnectionsItem
             {
-                foreach (var item in group)
-                {
-                    item.PercentageOfTotal = Math.Round(((double)item.DownloadBytesPerSec / total) * 100.0, 1);
-                }
-            }
-
-            return (IReadOnlyList<AppBandwidthItem>)group;
-        }, ct);
+                ProcessId = g.Key.ProcessId,
+                ProcessName = g.Key.ProcessName,
+                ConnectionCount = g.Count(),
+                PercentageOfTotal = Math.Round(100.0 * g.Count() / outside.Count, 1)
+            })
+            .OrderByDescending(a => a.ConnectionCount)
+            .Take(10)
+            .ToList();
     }
 
     public async Task<IReadOnlyList<PortScanResultItem>> ScanCommonPortsAsync(string host = "127.0.0.1", CancellationToken ct = default)
