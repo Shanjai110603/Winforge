@@ -123,6 +123,51 @@ public class DeletionAdvisorTests : IDisposable
     }
 
     [Fact]
+    public void Selection_CountsRangesAndSkipsWhatCannotBeDeleted()
+    {
+        DeletionAdvice Item(int n, bool canRecycle = true) => new() { Name = $"{n}", FullPath = $"{n}", SizeBytes = Mb, CanRecycle = canRecycle, Place = CleanupPlace.Maintenance };
+        var items = new[] { Item(0), Item(1), Item(2, false), Item(3), Item(4) };
+        var list = new DeletionSelection();
+        list.Show(items);
+        Assert.False(list.HasTicked);
+        Assert.Equal(false, list.AllTicked);
+
+        items[0].IsSelected = true; // As the tick box does
+        Assert.Equal("Delete selected (1, 1 MB)...", list.DeleteText);
+        Assert.Null(list.AllTicked);
+
+        list.Set(items[1], true);
+        list.Set(items[4], true, extend: true);
+        Assert.Equal(new[] { "0", "1", "3", "4" }, list.Ticked.Select(i => i.Name));
+        Assert.Equal(true, list.AllTicked);
+
+        list.Set(items[3], false, extend: true); // Backwards, and off again
+        Assert.Equal(new[] { "0", "1" }, list.Ticked.Select(i => i.Name));
+
+        list.SetAll(_ => true);
+        list.Remove(i => i.Name != "2");
+        Assert.False(list.HasTicked);
+        Assert.False(list.CanTick);
+        Assert.Equal("Clean up...", Assert.Single(list.Items).ActionText);
+    }
+
+    [Fact]
+    public async Task LargestFiles_CanBeDeletedUnlessAProgramNeedsThem()
+    {
+        DeletionAdvice Describe(string path) => DeletionAdvisor.DescribeLargeFile(new StorageFileItem(path, Path.GetFileName(path), Path.GetExtension(path), 1, DateTime.UtcNow));
+        Make("game/engine.dll", 10);
+        Assert.False(Describe(Make("game/data/world.pak", Mb)).CanRecycle);
+        Assert.False(Describe(Make("a/passwords.kdbx", Mb)).CanRecycle);
+        Assert.False(Describe(Path.Combine(_root, "gone.mkv")).CanRecycle);
+
+        var film = Describe(Make("a/film.mkv", 2 * Mb));
+        Assert.True(film.CanRecycle);
+        film.IsSelected = true;
+        Assert.True((await Advisor.RecycleAsync(new[] { film })).Success);
+        Assert.Equal(new[] { film.FullPath }, _bin.Recycled);
+    }
+
+    [Fact]
     public async Task RecyclesOnlyTickedAndUnchangedItems()
     {
         var ticked = Make("a/one.mkv", 200 * Mb, 400);

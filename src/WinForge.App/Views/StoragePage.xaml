@@ -141,10 +141,6 @@
                         <Button Content="Find deletable files" Style="{StaticResource AccentButtonStyle}"
                                 Command="{x:Bind Advisor.ScanCommand}" CommandParameter="{x:Bind ViewModel.SelectedPath, Mode=OneWay}"/>
                         <Button Content="Cancel" Command="{x:Bind Advisor.ScanCancelCommand}"/>
-                        <Button Content="Tick all safe items" Command="{x:Bind Advisor.SelectSafeCommand}"
-                                IsEnabled="{x:Bind Advisor.HasItems, Mode=OneWay}"/>
-                        <Button Content="Move ticked to Recycle Bin..." Command="{x:Bind Advisor.RecycleSelectedCommand}"
-                                IsEnabled="{x:Bind Advisor.HasItems, Mode=OneWay}"/>
                     </StackPanel>
 
                     <StackPanel Orientation="Horizontal" Spacing="12">
@@ -163,8 +159,30 @@
 
                     <ProgressBar IsIndeterminate="{x:Bind Advisor.IsBusy, Mode=OneWay}" Visibility="{x:Bind Advisor.IsBusy, Mode=OneWay}"/>
 
-                    <ListView ItemsSource="{x:Bind Advisor.Items, Mode=OneWay}" SelectionMode="None" MaxHeight="480"
-                              Visibility="{x:Bind Advisor.HasItems, Mode=OneWay}">
+                    <Grid ColumnSpacing="12" Visibility="{x:Bind Advisor.Suggestions.HasItems, Mode=OneWay}">
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="Auto"/>
+                            <ColumnDefinition Width="Auto"/>
+                            <ColumnDefinition Width="*"/>
+                            <ColumnDefinition Width="Auto"/>
+                        </Grid.ColumnDefinitions>
+                        <CheckBox Content="Select all" MinWidth="0" Margin="8,0,0,0" IsThreeState="True" AutomationProperties.Name="Select all suggestions"
+                                  IsChecked="{x:Bind Advisor.Suggestions.AllTicked, Mode=OneWay}" IsEnabled="{x:Bind Advisor.Suggestions.CanTick, Mode=OneWay}"
+                                  Click="TickAllSuggestions_Click"/>
+                        <Button Grid.Column="1" Content="Select only safe items" Command="{x:Bind Advisor.SelectSafeCommand}"/>
+                        <Button Grid.Column="3" Style="{StaticResource AccentButtonStyle}" Command="{x:Bind Advisor.DeleteSuggestionsCommand}"
+                                IsEnabled="{x:Bind Advisor.Suggestions.HasTicked, Mode=OneWay}"
+                                AutomationProperties.Name="{x:Bind Advisor.Suggestions.DeleteText, Mode=OneWay}">
+                            <StackPanel Orientation="Horizontal" Spacing="6">
+                                <FontIcon Glyph="&#xE74D;" FontSize="14"/>
+                                <TextBlock Text="{x:Bind Advisor.Suggestions.DeleteText, Mode=OneWay}"/>
+                            </StackPanel>
+                        </Button>
+                    </Grid>
+
+                    <ListView ItemsSource="{x:Bind Advisor.Suggestions.Items, Mode=OneWay}" SelectionMode="None" MaxHeight="480"
+                              IsItemClickEnabled="True" ItemClick="Advice_ItemClick"
+                              Visibility="{x:Bind Advisor.Suggestions.HasItems, Mode=OneWay}">
                         <ListView.ItemTemplate>
                             <DataTemplate x:DataType="storage:DeletionAdvice">
                                 <Grid ColumnSpacing="12" Padding="4,8">
@@ -175,9 +193,10 @@
                                         <ColumnDefinition Width="80"/>
                                         <ColumnDefinition Width="Auto"/>
                                         <ColumnDefinition Width="Auto"/>
+                                        <ColumnDefinition Width="Auto"/>
                                     </Grid.ColumnDefinitions>
-                                    <CheckBox Grid.Column="0" MinWidth="0" IsEnabled="{x:Bind CanRecycle}"
-                                              AutomationProperties.Name="{x:Bind Name}"
+                                    <CheckBox Grid.Column="0" MinWidth="0" Visibility="{x:Bind CanRecycle}"
+                                              AutomationProperties.Name="{x:Bind Name}" Tag="{x:Bind}" Click="Advice_Ticked"
                                               IsChecked="{x:Bind IsSelected, Mode=TwoWay}"/>
                                     <TextBlock Grid.Column="1" Text="{x:Bind VerdictText}" FontWeight="SemiBold" VerticalAlignment="Center"/>
                                     <StackPanel Grid.Column="2" VerticalAlignment="Center">
@@ -188,6 +207,8 @@
                                     <TextBlock Grid.Column="3" Text="{x:Bind FormattedSize}" FontWeight="Bold" VerticalAlignment="Center" HorizontalAlignment="Right"/>
                                     <Button Grid.Column="4" Content="Show" Tag="{x:Bind FullPath}" Click="OpenLocation_Click" VerticalAlignment="Center"/>
                                     <Button Grid.Column="5" Content="Always keep" Tag="{x:Bind FullPath}" Click="AlwaysKeep_Click" VerticalAlignment="Center"/>
+                                    <Button Grid.Column="6" Content="{x:Bind ActionText}" Visibility="{x:Bind HasAction}" Tag="{x:Bind}" Click="AdviceAction_Click"
+                                            AutomationProperties.Name="{x:Bind ActionLabel}" VerticalAlignment="Center"/>
                                 </Grid>
                             </DataTemplate>
                         </ListView.ItemTemplate>
@@ -216,7 +237,7 @@
             </Border>
 
             <!-- More ways to free space -->
-            <Border Background="{ThemeResource CardBackgroundFillColorDefaultBrush}"
+            <Border x:Name="MoreWays" Background="{ThemeResource CardBackgroundFillColorDefaultBrush}"
                     BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}" BorderThickness="1"
                     CornerRadius="8" Padding="16">
                 <StackPanel Spacing="12">
@@ -398,35 +419,62 @@
 
             <!-- Top 50 Largest Space Hogs -->
             <StackPanel Spacing="12" Visibility="{x:Bind ViewModel.HasResults, Mode=OneWay}">
-                <TextBlock Text="Top Largest Space Hogs" Style="{StaticResource SubtitleTextBlockStyle}" FontWeight="SemiBold"/>
+                <TextBlock Text="Largest Files" Style="{StaticResource SubtitleTextBlockStyle}" FontWeight="SemiBold"/>
+                <TextBlock Text="{x:Bind ViewModel.LargestFilesStatus, Mode=OneWay}" TextWrapping="Wrap" Opacity="0.8"/>
 
                 <Border Background="{ThemeResource CardBackgroundFillColorDefaultBrush}"
                         BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}" BorderThickness="1"
                         CornerRadius="8" Padding="12">
-                    <ListView ItemsSource="{x:Bind ViewModel.TopLargestFiles, Mode=OneWay}" SelectionMode="None">
+                    <StackPanel Spacing="12">
+                    <Grid ColumnSpacing="12" Visibility="{x:Bind ViewModel.LargestFiles.HasItems, Mode=OneWay}">
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="Auto"/>
+                            <ColumnDefinition Width="Auto"/>
+                            <ColumnDefinition Width="*"/>
+                            <ColumnDefinition Width="Auto"/>
+                        </Grid.ColumnDefinitions>
+                        <CheckBox Content="Select all" MinWidth="0" Margin="8,0,0,0" IsThreeState="True" AutomationProperties.Name="Select all largest files"
+                                  IsChecked="{x:Bind ViewModel.LargestFiles.AllTicked, Mode=OneWay}" IsEnabled="{x:Bind ViewModel.LargestFiles.CanTick, Mode=OneWay}"
+                                  Click="TickAllLargest_Click"/>
+                        <Button Grid.Column="3" Style="{StaticResource AccentButtonStyle}" Command="{x:Bind Advisor.DeleteLargestCommand}"
+                                IsEnabled="{x:Bind ViewModel.LargestFiles.HasTicked, Mode=OneWay}"
+                                AutomationProperties.Name="{x:Bind ViewModel.LargestFiles.DeleteText, Mode=OneWay}">
+                            <StackPanel Orientation="Horizontal" Spacing="6">
+                                <FontIcon Glyph="&#xE74D;" FontSize="14"/>
+                                <TextBlock Text="{x:Bind ViewModel.LargestFiles.DeleteText, Mode=OneWay}"/>
+                            </StackPanel>
+                        </Button>
+                    </Grid>
+
+                    <ListView ItemsSource="{x:Bind ViewModel.LargestFiles.Items, Mode=OneWay}" SelectionMode="None" MaxHeight="480"
+                              IsItemClickEnabled="True" ItemClick="Advice_ItemClick">
                         <ListView.ItemTemplate>
-                            <DataTemplate x:DataType="storage:StorageFileItem">
-                                <Grid ColumnSpacing="16" Padding="12,8">
+                            <DataTemplate x:DataType="storage:DeletionAdvice">
+                                <Grid ColumnSpacing="12" Padding="4,8">
                                     <Grid.ColumnDefinitions>
-                                        <ColumnDefinition Width="Auto"/>
+                                        <ColumnDefinition Width="32"/>
                                         <ColumnDefinition Width="*"/>
-                                        <ColumnDefinition Width="120"/>
+                                        <ColumnDefinition Width="80"/>
+                                        <ColumnDefinition Width="Auto"/>
                                         <ColumnDefinition Width="Auto"/>
                                     </Grid.ColumnDefinitions>
-
-                                    <FontIcon Grid.Column="0" Glyph="&#xE8A5;" FontSize="18" VerticalAlignment="Center" Foreground="{ThemeResource AccentTextFillColorPrimaryBrush}"/>
-
+                                    <CheckBox Grid.Column="0" MinWidth="0" Visibility="{x:Bind CanRecycle}"
+                                              AutomationProperties.Name="{x:Bind Name}" Tag="{x:Bind}" Click="Advice_Ticked"
+                                              IsChecked="{x:Bind IsSelected, Mode=TwoWay}"/>
                                     <StackPanel Grid.Column="1" VerticalAlignment="Center">
-                                        <TextBlock Text="{x:Bind FileName}" FontWeight="SemiBold"/>
+                                        <TextBlock Text="{x:Bind Name}" FontWeight="SemiBold" TextTrimming="CharacterEllipsis"/>
+                                        <TextBlock Text="{x:Bind Reason}" Visibility="{x:Bind HasReason}" TextWrapping="Wrap" FontSize="12"/>
                                         <TextBlock Text="{x:Bind FullPath}" Opacity="0.6" FontSize="11" TextTrimming="CharacterEllipsis"/>
                                     </StackPanel>
-
-                                    <TextBlock Grid.Column="2" Text="{x:Bind FormattedSize}" VerticalAlignment="Center" HorizontalAlignment="Right" FontWeight="Bold"/>
+                                    <TextBlock Grid.Column="2" Text="{x:Bind FormattedSize}" FontWeight="Bold" VerticalAlignment="Center" HorizontalAlignment="Right"/>
                                     <Button Grid.Column="3" Content="Show" Tag="{x:Bind FullPath}" Click="OpenLocation_Click" VerticalAlignment="Center"/>
+                                    <Button Grid.Column="4" Content="{x:Bind ActionText}" Visibility="{x:Bind HasAction}" Tag="{x:Bind}" Click="AdviceAction_Click"
+                                            AutomationProperties.Name="{x:Bind ActionLabel}" VerticalAlignment="Center"/>
                                 </Grid>
                             </DataTemplate>
                         </ListView.ItemTemplate>
                     </ListView>
+                    </StackPanel>
                 </Border>
             </StackPanel>
 

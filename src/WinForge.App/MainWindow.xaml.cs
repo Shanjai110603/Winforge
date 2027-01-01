@@ -89,7 +89,7 @@ public sealed partial class MainWindow : Window
         }
     }
 
-    private void NavigateToTag(string tag)
+    public void NavigateToTag(string tag)
     {
         try
         {

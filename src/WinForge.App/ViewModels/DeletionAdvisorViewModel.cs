@@ -18,15 +18,15 @@ public partial class DeletionAdvisorViewModel : ObservableObject
     private readonly IAuditRepository _auditRepository;
     private readonly IConfirmationService _confirmation;
     private readonly ISettingsManager _settings;
+    private readonly StorageViewModel _storage;
 
     // In the order of the two lists on the page.
     private static readonly int[] AgeChoices = { 180, 365, 730 };
     private static readonly int[] SizeChoices = { 50, 100, 500, 1000 };
 
-    private string _scannedPath = string.Empty;
-
-    public DeletionAdvisorViewModel(IDeletionAdvisor advisor, IAuditRepository auditRepository, IConfirmationService confirmation, ISettingsManager settings)
+    public DeletionAdvisorViewModel(IDeletionAdvisor advisor, IAuditRepository auditRepository, IConfirmationService confirmation, ISettingsManager settings, StorageViewModel storage)
     {
+        _storage = storage;
         _advisor = advisor;
         _auditRepository = auditRepository;
         _confirmation = confirmation;
@@ -69,8 +69,8 @@ public partial class DeletionAdvisorViewModel : ObservableObject
         if (!_settings.Storage.AlwaysKeep.Contains(path, StringComparer.OrdinalIgnoreCase))
             SaveKeptPaths(_settings.Storage.AlwaysKeep.Append(path).ToList());
 
-        foreach (var item in Items.Where(i => PathGuard.IsKept(i.FullPath)).ToList()) Items.Remove(item);
-        HasItems = Items.Count > 0;
+        Suggestions.Remove(i => PathGuard.IsKept(i.FullPath));
+        _storage.LargestFiles.Remove(i => PathGuard.IsKept(i.FullPath));
         Status = $"WinForge will never delete '{path}'.";
     }
 
@@ -87,14 +87,10 @@ public partial class DeletionAdvisorViewModel : ObservableObject
         ShowKeptPaths();
     }
 
-    [ObservableProperty]
-    private ObservableCollection<DeletionAdvice> _items = new();
+    public DeletionSelection Suggestions { get; } = new();
 
     [ObservableProperty]
     private bool _isBusy;
-
-    [ObservableProperty]
-    private bool _hasItems;
 
     [ObservableProperty]
     private string _status = "Checks the folder chosen above and explains what can go, what to check first and what to keep.";
@@ -142,9 +138,7 @@ public partial class DeletionAdvisorViewModel : ObservableObject
                 LargeFileBytes = _settings.Storage.LargeFileMegabytes * 1024L * 1024
             };
             var report = await _advisor.ScanAsync(path, options, progress, cancellationToken);
-            _scannedPath = path;
-            Items = new ObservableCollection<DeletionAdvice>(report.Items);
-            HasItems = Items.Count > 0;
+            Suggestions.Show(report.Items);
             finished = true;
             Status = report.Summary;
         }
@@ -157,62 +151,75 @@ public partial class DeletionAdvisorViewModel : ObservableObject
     [RelayCommand]
     private void SelectSafe()
     {
-        foreach (var item in Items) item.IsSelected = item.CanRecycle && item.Verdict == DeletionVerdict.Safe;
+        Suggestions.SetAll(i => i.Verdict == DeletionVerdict.Safe);
+        if (!Suggestions.HasTicked) Status = "None of the safe items can be deleted directly. Use the button beside each one.";
     }
 
     [RelayCommand]
-    private async Task RecycleSelectedAsync()
+    private async Task DeleteSuggestionsAsync() => Status = await RecycleAsync(Suggestions.Ticked) ?? Status;
+
+    [RelayCommand]
+    private async Task DeleteLargestAsync() => _storage.LargestFilesStatus = await RecycleAsync(_storage.LargestFiles.Ticked) ?? _storage.LargestFilesStatus;
+
+    /// <summary>Deletes one item, whatever else is ticked.</summary>
+    public async Task DeleteOneAsync(DeletionAdvice item)
     {
-        if (IsBusy) return;
-        var selected = Items.Where(i => i.IsSelected).ToList();
-        if (selected.Count == 0)
-        {
-            Status = "Tick the items you want to remove first.";
-            return;
-        }
+        bool isLargest = _storage.LargestFiles.Items.Contains(item);
+        bool wasTicked = item.IsSelected;
+        item.IsSelected = true;
+        var message = await RecycleAsync(new[] { item });
+        item.IsSelected = wasTicked;
+        if (message == null) return;
+        if (isLargest) _storage.LargestFilesStatus = message;
+        else Status = message;
+    }
+
+    /// <summary>Asks, then moves the items to the Recycle Bin. Returns what happened, or null if something else is still running.</summary>
+    private async Task<string?> RecycleAsync(IReadOnlyList<DeletionAdvice> selected)
+    {
+        if (IsBusy || selected.Count == 0) return null;
 
         int toCheck = selected.Count(i => i.Verdict == DeletionVerdict.Review);
         var warnings = new List<string> { "You can restore them from the Recycle Bin. Disk space is freed once the bin is emptied." };
-        if (toCheck > 0) warnings.Insert(0, $"{toCheck} of these are marked \"Check first\". Make sure you do not need them.");
+        if (toCheck > 0) warnings.Insert(0, $"Make sure you do not need the {toCheck} marked \"check first\".");
 
         IsBusy = true;
         try
         {
             var confirmed = await _confirmation.ConfirmAsync(new ActionPreview
             {
-                Title = "Move to the Recycle Bin?",
-                Explanation = $"{selected.Count} items will be moved to the Recycle Bin.",
+                Title = selected.Count == 1 ? $"Delete {selected[0].Name}?" : $"Delete {selected.Count:N0} items?",
+                Explanation = $"{DeletionAdvisor.FormatBytes(selected.Sum(i => i.SizeBytes))} will be moved to the Recycle Bin.",
                 Risk = ActionRisk.Review,
                 AffectedItems = selected.Select(i => $"{i.FullPath} ({i.FormattedSize}, {i.VerdictText.ToLowerInvariant()})").ToList(),
                 Warnings = warnings
             }, "Move to Recycle Bin");
-            if (!confirmed)
-            {
-                Status = "Cancelled. Nothing was deleted.";
-                return;
-            }
+            if (!confirmed) return "Cancelled. Nothing was deleted.";
 
             Status = "Moving to the Recycle Bin...";
             var result = await _advisor.RecycleAsync(selected);
 
-            foreach (var item in selected.Where(i => !File.Exists(i.FullPath) && !Directory.Exists(i.FullPath))) Items.Remove(item);
-            HasItems = Items.Count > 0;
+            // The same file can be in both lists.
+            var gone = selected.Select(i => i.FullPath).Where(p => !File.Exists(p) && !Directory.Exists(p)).ToHashSet(StringComparer.OrdinalIgnoreCase);
+            Suggestions.Remove(i => gone.Contains(i.FullPath));
+            _storage.LargestFiles.Remove(i => gone.Contains(i.FullPath));
             Status = result.Message;
 
             await _auditRepository.InsertAsync(new AuditEntry
             {
                 ModuleId = "storage_intelligence",
                 ActionId = "advisor_recycle",
-                Target = _scannedPath,
+                Target = selected.Count == 1 ? selected[0].FullPath : Path.GetDirectoryName(selected[0].FullPath) ?? string.Empty,
                 DetailsJson = $"{{\"recycled\": {result.AffectedCount}}}",
                 RiskLevel = ActionRisk.Review,
                 IsUndoable = false, // Restored from the Recycle Bin, not from here
                 Status = result.Success ? "Success" : "Failed"
             });
+            return result.Message;
         }
         catch (Exception ex)
         {
-            Status = $"Error: {ex.Message}";
+            return $"Error: {ex.Message}";
         }
         finally
         {

@@ -79,8 +79,10 @@ public partial class StorageViewModel : ObservableObject
     [ObservableProperty]
     private ObservableCollection<StorageCategorySummary> _categories = new();
 
+    public DeletionSelection LargestFiles { get; } = new();
+
     [ObservableProperty]
-    private ObservableCollection<StorageFileItem> _topLargestFiles = new();
+    private string _largestFilesStatus = string.Empty;
 
     [ObservableProperty]
     private ObservableCollection<DeveloperJunkItem> _developerJunkFolders = new();
@@ -212,8 +214,8 @@ public partial class StorageViewModel : ObservableObject
             Categories.Clear();
             foreach (var cat in result.Categories) Categories.Add(cat);
 
-            TopLargestFiles.Clear();
-            foreach (var f in result.TopLargestFiles) TopLargestFiles.Add(f);
+            LargestFiles.Show(await Task.Run(() => result.TopLargestFiles.Select(DeletionAdvisor.DescribeLargeFile).ToList()));
+            LargestFilesStatus = "Click a file to select it, or hold Shift to select several at once.";
 
             DeveloperJunkFolders.Clear();
             long totalDevJunk = 0;
