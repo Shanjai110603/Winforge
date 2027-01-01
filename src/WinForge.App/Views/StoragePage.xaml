@@ -118,6 +118,58 @@
                            Style="{StaticResource CaptionTextBlockStyle}" Opacity="0.8"/>
             </StackPanel>
 
+            <!-- Deletion Advisor -->
+            <Border Background="{ThemeResource CardBackgroundFillColorDefaultBrush}"
+                    BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}" BorderThickness="1"
+                    CornerRadius="8" Padding="16">
+                <StackPanel Spacing="12">
+                    <StackPanel Spacing="2">
+                        <TextBlock Text="What can I delete?" Style="{StaticResource SubtitleTextBlockStyle}" FontWeight="SemiBold"/>
+                        <TextBlock Text="{x:Bind Advisor.Status, Mode=OneWay}" TextWrapping="Wrap" Opacity="0.7" FontSize="12"/>
+                    </StackPanel>
+
+                    <StackPanel Orientation="Horizontal" Spacing="8">
+                        <Button Content="Find deletable files" Style="{StaticResource AccentButtonStyle}"
+                                Command="{x:Bind Advisor.ScanCommand}" CommandParameter="{x:Bind ViewModel.SelectedPath, Mode=OneWay}"/>
+                        <Button Content="Cancel" Command="{x:Bind Advisor.ScanCancelCommand}"/>
+                        <Button Content="Tick all safe items" Command="{x:Bind Advisor.SelectSafeCommand}"
+                                IsEnabled="{x:Bind Advisor.HasItems, Mode=OneWay}"/>
+                        <Button Content="Move ticked to Recycle Bin..." Command="{x:Bind Advisor.RecycleSelectedCommand}"
+                                IsEnabled="{x:Bind Advisor.HasItems, Mode=OneWay}"/>
+                    </StackPanel>
+
+                    <ProgressBar IsIndeterminate="{x:Bind Advisor.IsBusy, Mode=OneWay}" Visibility="{x:Bind Advisor.IsBusy, Mode=OneWay}"/>
+
+                    <ListView ItemsSource="{x:Bind Advisor.Items, Mode=OneWay}" SelectionMode="None" MaxHeight="480"
+                              Visibility="{x:Bind Advisor.HasItems, Mode=OneWay}">
+                        <ListView.ItemTemplate>
+                            <DataTemplate x:DataType="storage:DeletionAdvice">
+                                <Grid ColumnSpacing="12" Padding="4,8">
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="32"/>
+                                        <ColumnDefinition Width="110"/>
+                                        <ColumnDefinition Width="*"/>
+                                        <ColumnDefinition Width="80"/>
+                                        <ColumnDefinition Width="Auto"/>
+                                    </Grid.ColumnDefinitions>
+                                    <CheckBox Grid.Column="0" MinWidth="0" IsEnabled="{x:Bind CanRecycle}"
+                                              AutomationProperties.Name="{x:Bind Name}"
+                                              IsChecked="{x:Bind IsSelected, Mode=TwoWay}"/>
+                                    <TextBlock Grid.Column="1" Text="{x:Bind VerdictText}" FontWeight="SemiBold" VerticalAlignment="Center"/>
+                                    <StackPanel Grid.Column="2" VerticalAlignment="Center">
+                                        <TextBlock Text="{x:Bind Name}" FontWeight="SemiBold" TextTrimming="CharacterEllipsis"/>
+                                        <TextBlock Text="{x:Bind Reason}" TextWrapping="Wrap" FontSize="12"/>
+                                        <TextBlock Text="{x:Bind Details}" Opacity="0.6" FontSize="11" TextTrimming="CharacterEllipsis"/>
+                                    </StackPanel>
+                                    <TextBlock Grid.Column="3" Text="{x:Bind FormattedSize}" FontWeight="Bold" VerticalAlignment="Center" HorizontalAlignment="Right"/>
+                                    <Button Grid.Column="4" Content="Show" Tag="{x:Bind FullPath}" Click="OpenLocation_Click" VerticalAlignment="Center"/>
+                                </Grid>
+                            </DataTemplate>
+                        </ListView.ItemTemplate>
+                    </ListView>
+                </StackPanel>
+            </Border>
+
             <!-- Developer Junk Recommendation Card -->
             <Border Background="{ThemeResource SystemFillColorCautionBackgroundBrush}"
                     BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}" BorderThickness="1"

@@ -179,7 +179,7 @@ foreach ($f in $scanner.Files) {
     if ($tip) { $rows = @($rows) + [pscustomobject]@{ Bytes = $f.Size; Size = Format-Size $f.Size; What = $name; "How to shrink it" = $tip } }
 }
 $rows = @($rows | Where-Object { $_ })
-if ($rows.Count) { $rows | Sort-Object Bytes -Descending | Format-Table Size, What, "How to shrink it" -AutoSize -Wrap | Out-Host }
+if ($rows.Count) { $rows | Sort-Object Bytes -Descending | Format-Table Size, What, "How to shrink it" -AutoSize -Wrap | Out-String | Write-Host }
 else { Write-Host "Nothing above 100 MB." }
 
 Write-Host "=== BIGGEST FOLDERS ===" -ForegroundColor Green

@@ -1,0 +1,159 @@
+using WinForge.Core.Safety;
+using WinForge.Core.Storage;
+using Xunit;
+
+namespace WinForge.Core.Tests;
+
+public class DeletionAdvisorTests : IDisposable
+{
+    private sealed class FakeBin : IRecycleBin
+    {
+        public List<string> Recycled { get; } = new();
+        public void Recycle(string path) => Recycled.Add(path);
+        public (long itemCount, long sizeBytes) Query() => (0, 0);
+        public void Empty() { }
+    }
+
+    private sealed class TestAdvisor : DeletionAdvisor
+    {
+        private readonly string _root;
+        public TestAdvisor(string root, IRecycleBin bin) : base(bin) => _root = root;
+        protected override string DownloadsFolder => Path.Combine(_root, "Downloads");
+        protected override IReadOnlyList<KnownLocation> GetKnownLocations() =>
+            new[] { new KnownLocation(Path.Combine(_root, "phone"), "Phone backup", DeletionVerdict.Review, "Use the phone app.") };
+    }
+
+    private const long Mb = 1024 * 1024;
+    private readonly FakeBin _bin = new();
+    private readonly string _root = PathGuard.Normalize(Directory.CreateDirectory(
+        Path.Combine(Path.GetTempPath(), "WinForge_Advisor_" + Guid.NewGuid().ToString("N"))).FullName);
+    private TestAdvisor Advisor => new(_root, _bin);
+
+    public void Dispose()
+    {
+        try { Directory.Delete(_root, true); } catch { }
+    }
+
+    private string Make(string relative, long size, int ageDays = 0, string header = "")
+    {
+        var path = Path.Combine(_root, relative.Replace('/', Path.DirectorySeparatorChar));
+        Directory.CreateDirectory(Path.GetDirectoryName(path)!);
+        using (var stream = File.Create(path))
+        {
+            stream.Write(System.Text.Encoding.ASCII.GetBytes(header));
+            stream.SetLength(size);
+        }
+        var when = DateTime.UtcNow.AddDays(-ageDays);
+        File.SetCreationTimeUtc(path, when);
+        File.SetLastWriteTimeUtc(path, when);
+        File.SetLastAccessTimeUtc(path, when);
+        return path;
+    }
+
+    private async Task<DeletionAdvice?> Judge(string relative)
+    {
+        var path = Path.Combine(_root, relative.Replace('/', Path.DirectorySeparatorChar));
+        return (await Advisor.ScanAsync(_root)).Items.SingleOrDefault(i => i.FullPath == path);
+    }
+
+    [Theory]
+    [InlineData("movies/old.mkv", 200, 400, "", DeletionVerdict.Review)]
+    [InlineData("movies/new.mkv", 200, 3, "", DeletionVerdict.Keep)]
+    [InlineData("vault/passwords.kdbx", 200, 900, "", DeletionVerdict.Keep)]
+    [InlineData("vm/linux.vhdx", 200, 900, "", DeletionVerdict.Review)]
+    [InlineData("Downloads/film.crdownload", 2, 60, "", DeletionVerdict.Safe)]
+    [InlineData("Downloads/setup.msi", 2, 60, "", DeletionVerdict.Review)]
+    [InlineData("work/crash.dmp", 2, 60, "MDMP", DeletionVerdict.Safe)]
+    public async Task GivesExpectedVerdictWithReason(string path, int mb, int age, string header, DeletionVerdict expected)
+    {
+        Make(path, mb * Mb, age, header);
+        var advice = await Judge(path);
+        Assert.NotNull(advice);
+        Assert.Equal(expected, advice.Verdict);
+        Assert.NotEmpty(advice.Reason);
+        Assert.False(advice.IsSelected);
+        if (expected == DeletionVerdict.Keep) Assert.False(advice.CanRecycle);
+    }
+
+    [Theory]
+    [InlineData("Downloads/fresh.crdownload", 1)] // Still downloading
+    [InlineData("Downloads/setup.msi", 2)]
+    [InlineData("work/oracle-export.dmp", 60)]    // A database export, not a crash dump
+    [InlineData("tools/setup.exe", 400)]
+    public async Task SaysNothingWithoutEvidence(string path, int age)
+    {
+        Make(path, 2 * Mb, age);
+        Assert.Null(await Judge(path));
+    }
+
+    [Fact]
+    public async Task ProgramFilesOutsideProgramFilesAreKept()
+    {
+        Make("Games/Chess/engine.dll", 10, 900);
+        Make("Games/Chess/data/level.pak", 200 * Mb, 900);
+        Assert.Equal(DeletionVerdict.Keep, (await Judge("Games/Chess/data/level.pak"))!.Verdict);
+    }
+
+    [Fact]
+    public async Task RecognisesExtractedArchivesAndSecondCopies()
+    {
+        Make("a/photos.zip", 2 * Mb);
+        Make("a/photos/1.jpg", 10);
+        Make("a/report.pdf", 3 * Mb);
+        Make("a/report (1).pdf", 3 * Mb);
+        Assert.Contains("extracted", (await Judge("a/photos.zip"))!.Reason);
+        Assert.Contains("second copy", (await Judge("a/report (1).pdf"))!.Reason);
+        Assert.Null(await Judge("a/report.pdf"));
+    }
+
+    [Fact]
+    public async Task KnownLocationIsMeasuredOnceAndCannotBeRecycled()
+    {
+        Make("phone/backup.bin", 200 * Mb, 900);
+        var report = await Advisor.ScanAsync(_root);
+        var item = Assert.Single(report.Items);
+        Assert.Equal(200 * Mb, item.SizeBytes);
+        Assert.False(item.CanRecycle);
+
+        item.IsSelected = true;
+        Assert.False((await Advisor.RecycleAsync(report.Items)).Success);
+        Assert.Empty(_bin.Recycled);
+    }
+
+    [Fact]
+    public async Task RecyclesOnlyTickedAndUnchangedItems()
+    {
+        var ticked = Make("a/one.mkv", 200 * Mb, 400);
+        var changed = Make("a/two.mkv", 200 * Mb, 400);
+        Make("a/three.mkv", 200 * Mb, 400);
+        var report = await Advisor.ScanAsync(_root);
+        foreach (var item in report.Items.Where(i => i.Name != "three.mkv")) item.IsSelected = true;
+        File.SetLastWriteTimeUtc(changed, DateTime.UtcNow);
+
+        var result = await Advisor.RecycleAsync(report.Items);
+
+        Assert.True(result.Success, result.Message);
+        Assert.Equal(new[] { ticked }, _bin.Recycled);
+        Assert.Contains("changed since the scan", result.Message);
+    }
+
+    [Fact]
+    public async Task BuildFolderIsSafeAndReportedOnce()
+    {
+        Make("site/package.json", 10);
+        Make("site/node_modules/lib/big.bin", 200 * Mb, 900);
+        var item = Assert.Single((await Advisor.ScanAsync(_root)).Items);
+        Assert.Equal("node_modules", item.Name);
+        Assert.Equal(DeletionVerdict.Safe, item.Verdict);
+        Assert.True(item.CanRecycle);
+    }
+
+    [Fact]
+    public async Task RealRulesRunOnThisComputer()
+    {
+        // Exercises the built-in known locations; only reads.
+        var report = await new DeletionAdvisor(_bin).ScanAsync(Path.GetTempPath());
+        Assert.NotEmpty(report.Summary);
+        Assert.DoesNotContain(report.Items, i => i.IsSelected);
+    }
+}

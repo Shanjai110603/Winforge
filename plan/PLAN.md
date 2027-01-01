@@ -27,6 +27,10 @@ Found by reading the code. Nothing here has been measured on a user's PC.
 - The Recycle Bin is measured and can be emptied.
 - `scripts/find_space_hogs.ps1` gives a read-only report covering issues 1 to 4, 6 and 8 until the app does.
 
+- Storage page, "What can I delete?": marks each item Safe to delete, Check first or Keep, with the reason.
+  It covers issues 3 to 6 for large files and known locations. The engine is `DeletionAdvisor`; it uses fixed rules, runs
+  only on the PC, preselects nothing, and never calls a file safe just because it is old.
+
 ## Phase 1: show the truth
 
 - Count unreadable folders and say so next to the total (1).
@@ -38,10 +42,12 @@ Done when the total plus the "could not read" note explains the used space Windo
 
 ## Phase 2: find hidden and unused files
 
-- "Hidden space hogs" card: each known location with its size, what it is, and the safe way to shrink it (6).
-- "Not used recently" list: large files unused for 6, 12 or 24 months (3).
-  Use the newest of the created, modified and accessed dates, and say when Windows is not recording access.
-- Open location, and Move to Recycle Bin, for each file (5). Both go through `PathGuard` and the confirmation dialog.
+First version done in "What can I delete?". Still to do:
+
+- Choose the age (6, 12 or 24 months) and minimum size; today they are fixed at 180 days and 100 MB.
+- Say when Windows is not recording file access, which makes "last used" less reliable.
+- Let the user mark a file or folder as "always keep".
+- Confirm probable second copies by comparing their contents.
 
 Done when tests cover each known location, and no file under Windows, Program Files or AppData can be removed from the list.
 
