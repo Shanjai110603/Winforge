@@ -1,3 +1,4 @@
+using System.IO;
 using System;
 using System.Collections.Generic;
 using System.Collections.ObjectModel;
@@ -119,13 +120,13 @@ public partial class CommandPaletteViewModel : ObservableObject
         AddNavigationCommand("Security", "Security Health & Shield Monitor", "Antivirus, Firewall, BitLocker audit, and unsigned process detector", "\uE72E");
         AddNavigationCommand("Logs", "Smart Log Monitor (Event Viewer)", "Translates crashes, BSODs, and hardware warnings into plain English", "\uE7BA");
         AddNavigationCommand("VirtualMachines", "Virtual Machine & Safe Sandbox Studio", "Zero-risk disposable sandbox, WSL Linux distros, and Hyper-V VMs", "\uE7F4");
-        AddNavigationCommand("Audio", "Audio Studio", "Per-application volume sliders, output device redirector", "\uE767");
+        AddNavigationCommand("Audio", "Audio Studio", "Volume and mute for each program", "\uE767");
         AddNavigationCommand("Privacy", "Privacy & Telemetry Shield", "One-click toggle to disable Windows diagnostics and advertising ID", "\uE72E");
         AddNavigationCommand("Gaming", "Gaming Optimization Center", "Game mode tweaks, high-performance power plan, GPU scheduling", "\uE7FC");
         AddNavigationCommand("Automation", "Automation Studio", "Adaptive battery rules, process trigger actions, profiles", "\uE945");
-        AddNavigationCommand("Plugins", "Plugin Center", "Modular extension loader and third-party PowerTools hooks", "\uE7B8");
+        AddNavigationCommand("Plugins", "Plugin Center", "Lists the plugins folder. Plugins cannot run yet", "\uE7B8");
         AddNavigationCommand("Audit", "Audit Log & Undo Center", "Track every change performed and reverse modifications with one click", "\uE81C");
-        AddNavigationCommand("Settings", "WinForge Settings", "Autostart, global hotkeys, theme preferences, backup database", "\uE713");
+        AddNavigationCommand("Settings", "WinForge Settings", "Autostart, search shortcut, theme and safety", "\uE713");
 
         // 2. Hardware & Device Health Built-in Actions
         _builtinCommands.Add(new PaletteItem
@@ -236,12 +237,16 @@ public partial class CommandPaletteViewModel : ObservableObject
         _builtinCommands.Add(new PaletteItem
         {
             Id = "cmd:security:harden",
-            Title = "1-Click Harden Security Defenses",
-            Subtitle = "Enables firewall, configures UAC, and disables infected USB autorun",
+            Title = "Turn On Missing Protection",
+            Subtitle = "Opens the security page, which shows what is off",
             Category = "Security",
             IconGlyph = "\uE72E",
             Risk = ActionRisk.Review,
-            ActionToExecute = async () => await _securityMonitorService.HardenSecuritySettingsAsync()
+            ActionToExecute = () =>
+            {
+                _shellViewModel.NavigateTo("Security");
+                return Task.FromResult(ActionResult.Ok("Opened the security page."));
+            }
         });
 
         _builtinCommands.Add(new PaletteItem
@@ -314,6 +319,7 @@ public partial class CommandPaletteViewModel : ObservableObject
             {
                 FilteredCommands.Add(cmd);
             }
+            SelectedItem = FilteredCommands.FirstOrDefault();
             return;
         }
 
@@ -342,26 +348,22 @@ public partial class CommandPaletteViewModel : ObservableObject
                 {
                     Id = $"app:{app.DisplayName}",
                     Title = app.DisplayName,
-                    Subtitle = $"Launch Application • {app.Publisher} (v{app.DisplayVersion})",
+                    Subtitle = $"Open its folder • {app.Publisher} (v{app.DisplayVersion})",
                     Category = "Installed Apps",
                     IconGlyph = "\uE71D",
                     Risk = ActionRisk.Safe,
                     ActionToExecute = () =>
                     {
+                        if (!Directory.Exists(app.InstallLocation)) return Task.FromResult(ActionResult.Fail($"{app.DisplayName} does not say where it is installed."));
                         try
                         {
-                            if (!string.IsNullOrEmpty(app.InstallLocation))
-                            {
-                                Process.Start(new ProcessStartInfo
-                                {
-                                    FileName = app.InstallLocation,
-                                    UseShellExecute = true
-                                });
-                                return Task.FromResult(ActionResult.Ok($"Launched {app.DisplayName}"));
-                            }
+                            Process.Start(new ProcessStartInfo { FileName = app.InstallLocation, UseShellExecute = true });
+                            return Task.FromResult(ActionResult.Ok($"Opened the folder of {app.DisplayName}"));
                         }
-                        catch { }
-                        return Task.FromResult(ActionResult.Ok($"Found {app.DisplayName}"));
+                        catch (Exception ex) when (ex is System.ComponentModel.Win32Exception or InvalidOperationException)
+                        {
+                            return Task.FromResult(ActionResult.Fail($"The folder could not be opened: {ex.Message}"));
+                        }
                     }
                 });
             }
@@ -376,17 +378,16 @@ public partial class CommandPaletteViewModel : ObservableObject
     [RelayCommand]
     public async Task ExecuteSelectedAsync()
     {
-        if (SelectedItem == null || SelectedItem.ActionToExecute == null)
-            return;
+        if (SelectedItem is not { ActionToExecute: { } execute } item) return;
 
-        ExecutionFeedback = $"Executing '{SelectedItem.Title}'...";
+        ExecutionFeedback = $"Executing '{item.Title}'...";
 
         try
         {
-            var result = await SelectedItem.ActionToExecute();
+            var result = await execute();
             ExecutionFeedback = result.Message;
 
-            if (SelectedItem.Category == "Navigation")
+            if (item.Category == "Navigation")
             {
                 _shellViewModel.IsCommandPaletteOpen = false;
             }

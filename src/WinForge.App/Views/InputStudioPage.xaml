@@ -581,7 +581,7 @@
                 <StackPanel Spacing="16">
                     <StackPanel Spacing="2">
                         <TextBlock Text="Key Remapping &amp; Modifier Layers" Style="{StaticResource SubtitleTextBlockStyle}" FontWeight="SemiBold"/>
-                        <TextBlock Text="Remap keys globally or define dual-role keys (Tap vs Hold)." Opacity="0.7" FontSize="12"/>
+                        <TextBlock Text="Turn one key into another key or a combination such as Ctrl+C. It works in every program while WinForge runs, except in programs started as administrator." TextWrapping="Wrap" Opacity="0.7" FontSize="12"/>
                     </StackPanel>
 
                     <!-- Add Remap Rule Bar -->
@@ -599,7 +599,7 @@
                         <TextBox Grid.Column="1" Header="Target Action / Key" PlaceholderText="e.g. Escape or Ctrl"
                                  Text="{x:Bind ViewModel.NewTargetAction, Mode=TwoWay}"/>
 
-                        <CheckBox Grid.Column="2" Content="Hold Mode" VerticalAlignment="Bottom" Margin="0,0,0,6"
+                        <CheckBox Grid.Column="2" Content="Only while held" VerticalAlignment="Bottom" Margin="0,0,0,6"
                                   IsChecked="{x:Bind ViewModel.NewIsHoldModifier, Mode=TwoWay}"/>
 
                         <Button Grid.Column="3" Style="{StaticResource AccentButtonStyle}" VerticalAlignment="Bottom"
@@ -622,16 +622,20 @@
                                             <ColumnDefinition Width="Auto"/>
                                             <ColumnDefinition Width="*"/>
                                             <ColumnDefinition Width="Auto"/>
+                                            <ColumnDefinition Width="Auto"/>
                                         </Grid.ColumnDefinitions>
 
                                         <FontIcon Grid.Column="0" Glyph="&#xE945;" FontSize="16" VerticalAlignment="Center" Foreground="{ThemeResource AccentTextFillColorPrimaryBrush}"/>
 
                                         <StackPanel Grid.Column="1" VerticalAlignment="Center">
                                             <TextBlock Text="{x:Bind FormattedRule}" FontWeight="SemiBold"/>
-                                            <TextBlock Text="{x:Bind TargetCategory}" Opacity="0.6" FontSize="11"/>
+                                            
                                         </StackPanel>
 
-                                        <Button Grid.Column="2" Click="RemoveRule_Click">
+                                        <CheckBox Grid.Column="2" Content="On" MinWidth="0" VerticalAlignment="Center"
+                                                  IsChecked="{x:Bind IsEnabled, Mode=OneTime}" Click="RuleEnabled_Click"/>
+
+                                        <Button Grid.Column="3" Click="RemoveRule_Click" AutomationProperties.Name="Remove">
                                             <FontIcon Glyph="&#xE74D;" FontSize="12"/>
                                         </Button>
                                     </Grid>
@@ -649,7 +653,7 @@
                 <StackPanel Spacing="16">
                     <StackPanel Spacing="2">
                         <TextBlock Text="Key Chords (Simultaneous Multi-Key Press)" Style="{StaticResource SubtitleTextBlockStyle}" FontWeight="SemiBold"/>
-                        <TextBlock Text="Trigger actions by striking two keys within 50 milliseconds (e.g. Vim-style J+K to Escape)." Opacity="0.7" FontSize="12"/>
+                        <TextBlock Text="Press two keys at the same moment to send another key, for example J and K for Escape." TextWrapping="Wrap" Opacity="0.7" FontSize="12"/>
                     </StackPanel>
 
                     <!-- Add Chord Bar -->
@@ -690,16 +694,20 @@
                                             <ColumnDefinition Width="Auto"/>
                                             <ColumnDefinition Width="*"/>
                                             <ColumnDefinition Width="Auto"/>
+                                            <ColumnDefinition Width="Auto"/>
                                         </Grid.ColumnDefinitions>
 
                                         <FontIcon Grid.Column="0" Glyph="&#xE8D7;" FontSize="16" VerticalAlignment="Center" Foreground="{ThemeResource AccentTextFillColorPrimaryBrush}"/>
 
                                         <StackPanel Grid.Column="1" VerticalAlignment="Center">
                                             <TextBlock Text="{x:Bind FormattedChord}" FontWeight="SemiBold"/>
-                                            <TextBlock Text="{x:Bind MaxDelayMs}" Opacity="0.6" FontSize="11"/>
+                                            
                                         </StackPanel>
 
-                                        <Button Grid.Column="2" Click="RemoveChord_Click">
+                                        <CheckBox Grid.Column="2" Content="On" MinWidth="0" VerticalAlignment="Center"
+                                                  IsChecked="{x:Bind IsEnabled, Mode=OneTime}" Click="RuleEnabled_Click"/>
+
+                                        <Button Grid.Column="3" Click="RemoveChord_Click" AutomationProperties.Name="Remove">
                                             <FontIcon Glyph="&#xE74D;" FontSize="12"/>
                                         </Button>
                                     </Grid>

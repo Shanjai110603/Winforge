@@ -115,7 +115,10 @@ public partial class App : Application
         services.AddSingleton<WinForge.Core.IPC.IBrokerClient, WinForge.Core.IPC.BrokerClient>();
         services.AddSingleton<WinForge.Core.Windows.IWindowManagerService, WinForge.Core.Windows.WindowManagerService>();
         services.AddSingleton<WinForge.Core.Input.Catalog.IKeyCatalogStorage, WinForge.Core.Input.Catalog.KeyCatalogStorage>();
-        services.AddSingleton<WinForge.Core.Input.IInputHookService, WinForge.Core.Input.InputHookService>();
+        services.AddSingleton<WinForge.Core.Input.IInputHookService>(p => new WinForge.Core.Input.InputHookService(
+            p.GetRequiredService<WinForge.Core.Input.Catalog.IKeyCatalogStorage>(),
+            Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "WinForge", "key-rules.json")));
+        services.AddSingleton<WinForge.Core.Input.IGlobalHotkey, WinForge.Core.Input.GlobalHotkey>();
 
         // Phase 3 Engines
         services.AddSingleton<WinForge.Core.Applications.IAppManagerService, WinForge.Core.Applications.AppManagerService>();
@@ -194,6 +197,19 @@ public partial class App : Application
         events.Subscribe<AuditLoggedEvent>(e => audit.Insert(e.Entry));
         events.Subscribe<ProfileActivatedEvent>(e => settings.UpdateGeneral(g => g with { LastProfile = e.ProfileType.ToString() }));
 
+        WinForge.Core.Actions.FileUndoActions.Register(
+            Services.GetRequiredService<IActionEngine>(),
+            Services.GetRequiredService<WinForge.Core.Files.IBulkRenameEngine>(),
+            Services.GetRequiredService<WinForge.Core.Files.IFileOrganizerService>());
+
+        // Key rules and blocked keys work from the start, not only once Input Studio has been opened.
+        // Finding the keyboards takes a moment, so the window does not wait for it.
+        _ = Task.Run(() =>
+        {
+            try { Services.GetRequiredService<WinForge.Core.Input.IInputHookService>(); }
+            catch (Exception ex) { Log.Error(ex, "Key rules could not start"); }
+        });
+
         Services.GetRequiredService<WinForge.Core.Automation.AutomationTriggerMonitor>().Start();
         if (settings.General.RecordClipboard && !Services.GetRequiredService<WinForge.Core.Clipboard.IClipboardMonitor>().Start())
         {
@@ -224,6 +240,13 @@ public partial class App : Application
             notifService.Initialize();
             Services.GetRequiredService<StorageGrowthMonitor>().Start();
             StartBackgroundFeatures();
+
+            var hotkey = Services.GetRequiredService<WinForge.Core.Input.IGlobalHotkey>();
+            var shortcut = Services.GetRequiredService<ISettingsManager>().Hotkeys.UniversalSearchHotkey;
+            hotkey.Pressed += mainWin.OpenSearch;
+            var shortcutResult = hotkey.Set(shortcut);
+            mainWin.ShowSearchShortcut(shortcutResult.Success ? shortcut : string.Empty);
+            if (!shortcutResult.Success) Log.Warning("Search shortcut: {Message}", shortcutResult.Message);
 
             // Initialize System Tray
             var trayService = Services.GetRequiredService<ISystemTrayService>();

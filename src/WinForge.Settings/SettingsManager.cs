@@ -27,7 +27,6 @@ public record AppearanceSettings
 public record SafetySettings
 {
     public bool ConfirmDangerousActions { get; init; } = true;
-    public bool CreateUndoSnapshotByDefault { get; init; } = true;
     public bool PreventSystemFileModifications { get; init; } = true;
     public int MaxAuditLogRetentionDays { get; init; } = 90;
 }

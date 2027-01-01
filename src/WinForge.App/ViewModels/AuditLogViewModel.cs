@@ -53,7 +53,7 @@ public partial class AuditLogViewModel : ObservableObject
         if (result.Success)
         {
             _auditRepo.MarkUndone(entry.Id);
-            StatusMessage = $"✓ Successfully reversed action #{entry.Id}.";
+            StatusMessage = $"✓ {result.Message}";
             LoadLogs();
         }
         else

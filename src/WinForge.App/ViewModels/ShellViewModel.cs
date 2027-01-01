@@ -37,9 +37,6 @@ public partial class ShellViewModel : ObservableObject
     [ObservableProperty]
     private string _statusMessage = "Ready";
 
-    [ObservableProperty]
-    private int _notificationCount = 3;
-
     public ObservableCollection<string> AvailableProfiles { get; } = new()
     {
         "Balanced",

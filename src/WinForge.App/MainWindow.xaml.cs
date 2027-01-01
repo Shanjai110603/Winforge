@@ -33,6 +33,21 @@ public sealed partial class MainWindow : Window
         }
         catch { }
 
+        ApplyAppearance(App.Services.GetRequiredService<ISettingsManager>().Appearance);
+        RootGrid.ActualThemeChanged += (_, _) => ColorTitleBarButtons();
+        ShellViewModel.PropertyChanged += (_, e) =>
+        {
+            if (e.PropertyName == nameof(ShellViewModel.IsCommandPaletteOpen) && ShellViewModel.IsCommandPaletteOpen)
+            {
+                // After the palette has become visible. Before that it cannot take the focus.
+                DispatcherQueue.TryEnqueue(() =>
+                {
+                    PaletteSearchBox.Focus(FocusState.Programmatic);
+                    PaletteSearchBox.SelectAll();
+                });
+            }
+        };
+
         // Hook AppWindow Closing for minimize-to-tray
         AppWindow.Closing += MainWindow_Closing;
 
@@ -227,6 +242,73 @@ public sealed partial class MainWindow : Window
         PaletteSearchBox.Focus(FocusState.Programmatic);
     }
 
+    private void OnPaletteKeyDown(object sender, KeyRoutedEventArgs e)
+    {
+        var index = PaletteResultsList.SelectedIndex;
+        switch (e.Key)
+        {
+            case VirtualKey.Enter:
+                PaletteViewModel.ExecuteSelectedCommand.Execute(null);
+                break;
+            case VirtualKey.Escape:
+                ShellViewModel.IsCommandPaletteOpen = false;
+                break;
+            case VirtualKey.Down when index < PaletteResultsList.Items.Count - 1:
+                PaletteResultsList.SelectedIndex = index + 1;
+                PaletteResultsList.ScrollIntoView(PaletteResultsList.SelectedItem);
+                break;
+            case VirtualKey.Up when index > 0:
+                PaletteResultsList.SelectedIndex = index - 1;
+                PaletteResultsList.ScrollIntoView(PaletteResultsList.SelectedItem);
+                break;
+            default:
+                return;
+        }
+        e.Handled = true;
+    }
+
+    private void OnPaletteItemClicked(object sender, ItemClickEventArgs e)
+    {
+        PaletteViewModel.SelectedItem = e.ClickedItem as PaletteItem;
+        PaletteViewModel.ExecuteSelectedCommand.Execute(null);
+    }
+
+    /// <summary>Opens the search, also while the window is hidden or behind another one.</summary>
+    public void OpenSearch()
+    {
+        RestoreFromTray();
+        DispatcherQueue.TryEnqueue(() => ShellViewModel.IsCommandPaletteOpen = true);
+    }
+
+    public void ShowSearchShortcut(string shortcut) =>
+        SearchHint.Text = shortcut.Length == 0 ? "Search commands and tools" : $"Search commands and tools [{shortcut}]";
+
+    public void ApplyAppearance(AppearanceSettings appearance)
+    {
+        RootGrid.RequestedTheme = appearance.Theme switch
+        {
+            "Light" => ElementTheme.Light,
+            "Dark" => ElementTheme.Dark,
+            _ => ElementTheme.Default
+        };
+
+        // Windows 10 and some remote sessions have no Mica.
+        var useMica = appearance.UseMicaBackdrop && Microsoft.UI.Composition.SystemBackdrops.MicaController.IsSupported();
+        if (!useMica) SystemBackdrop = null;
+        else if (SystemBackdrop == null) SystemBackdrop = new Microsoft.UI.Xaml.Media.MicaBackdrop();
+        PlainBackground.Visibility = useMica ? Visibility.Collapsed : Visibility.Visible;
+        ColorTitleBarButtons();
+    }
+
+    // The minimize and close buttons belong to Windows and do not follow the theme of the page.
+    private void ColorTitleBarButtons()
+    {
+        if (!Microsoft.UI.Windowing.AppWindowTitleBar.IsCustomizationSupported()) return;
+        var color = RootGrid.ActualTheme == ElementTheme.Dark ? Microsoft.UI.Colors.White : Microsoft.UI.Colors.Black;
+        AppWindow.TitleBar.ButtonForegroundColor = color;
+        AppWindow.TitleBar.ButtonHoverForegroundColor = color;
+    }
+
     private void OnPaletteSearchTextChanged(object sender, TextChangedEventArgs e)
     {
         if (sender is TextBox tb)
@@ -242,6 +324,9 @@ public sealed partial class MainWindow : Window
 
     [DllImport("user32.dll")]
     private static extern bool ShowWindow(IntPtr hWnd, int nCmdShow);
+
+    [DllImport("user32.dll")]
+    private static extern bool IsIconic(IntPtr hWnd);
 
     private const int SW_RESTORE = 9;
 
@@ -263,7 +348,7 @@ public sealed partial class MainWindow : Window
         {
             AppWindow.Show();
             var hwnd = WinRT.Interop.WindowNative.GetWindowHandle(this);
-            ShowWindow(hwnd, SW_RESTORE);
+            if (IsIconic(hwnd)) ShowWindow(hwnd, SW_RESTORE); // On a maximized window it would undo that
             SetForegroundWindow(hwnd);
         });
     }

@@ -4,6 +4,9 @@ using System.Diagnostics;
 using System.Threading.Tasks;
 using CommunityToolkit.Mvvm.ComponentModel;
 using CommunityToolkit.Mvvm.Input;
+using WinForge.App.Services;
+using WinForge.Common.Enums;
+using WinForge.Common.Models;
 using WinForge.Core.Security;
 
 namespace WinForge.App.ViewModels;
@@ -12,8 +15,11 @@ public partial class SecurityCenterViewModel : ObservableObject
 {
     private readonly ISecurityMonitorService _securityService;
 
-    public SecurityCenterViewModel(ISecurityMonitorService securityService)
+    private readonly IConfirmationService _confirmation;
+
+    public SecurityCenterViewModel(ISecurityMonitorService securityService, IConfirmationService confirmation)
     {
+        _confirmation = confirmation;
         _securityService = securityService;
         _ = RefreshSecurityAuditAsync();
     }
@@ -37,7 +43,7 @@ public partial class SecurityCenterViewModel : ObservableObject
     public async Task RefreshSecurityAuditAsync()
     {
         IsScanning = true;
-        StatusMessage = "Auditing Windows Defender, Firewall, and process integrity...";
+        StatusMessage = "Checking...";
 
         try
         {
@@ -50,7 +56,7 @@ public partial class SecurityCenterViewModel : ObservableObject
             RecommendedActions.Clear();
             foreach (var a in audit.RecommendedActions) RecommendedActions.Add(a);
 
-            StatusMessage = $"Security Audit Complete: {ShieldStatus.PassedChecksCount} of {ShieldStatus.TotalChecksCount} defenses verified.";
+            StatusMessage = $"{ShieldStatus.PassedChecksCount} of {ShieldStatus.TotalChecksCount} checks passed.";
         }
         catch (Exception ex)
         {
@@ -65,10 +71,23 @@ public partial class SecurityCenterViewModel : ObservableObject
     [RelayCommand]
     public async Task HardenSecurityAsync()
     {
-        StatusMessage = "Applying recommended security hardening rules...";
+        var steps = SecurityMonitorService.GetHardeningSteps(ShieldStatus);
+        if (steps.Count > 0 && !await _confirmation.ConfirmAsync(new ActionPreview
+            {
+                Title = "Turn on this protection?",
+                Explanation = "Windows will ask for administrator permission. These settings will be changed:",
+                Risk = ActionRisk.Review,
+                AffectedItems = steps.Select(s => s.Description).ToList()
+            }, "Turn on"))
+        {
+            StatusMessage = "Cancelled. Nothing was changed.";
+            return;
+        }
+
+        StatusMessage = "Waiting for administrator permission...";
         var res = await _securityService.HardenSecuritySettingsAsync();
-        StatusMessage = res.Message;
         await RefreshSecurityAuditAsync();
+        StatusMessage = res.Message;
     }
 
     [RelayCommand]

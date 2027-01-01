@@ -17,30 +17,20 @@
             <!-- Status Banner -->
             <InfoBar IsOpen="{x:Bind ViewModel.StatusMessage, Mode=OneWay, Converter={StaticResource StringNotEmptyConverter}}"
                      Message="{x:Bind ViewModel.StatusMessage, Mode=OneWay}"
-                     Severity="Success" />
+                     Severity="Informational" />
 
             <!-- Safety Policies (Spec §4) -->
             <StackPanel Spacing="12">
-                <TextBlock Text="Safety &amp; Reversibility Philosophy" FontWeight="SemiBold" FontSize="16" />
+                <TextBlock Text="Safety" FontWeight="SemiBold" FontSize="16" />
 
                 <Border Background="{ThemeResource CardBackgroundFillColorDefaultBrush}" BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}" BorderThickness="1" CornerRadius="8" Padding="16">
                     <StackPanel Spacing="16">
                         <Grid>
                             <StackPanel Spacing="2">
                                 <TextBlock Text="Confirm potentially destructive actions" FontWeight="Medium" />
-                                <TextBlock Text="Always display explanation, preview, and risk level before execution" FontSize="12" Opacity="0.7" />
+                                <TextBlock Text="Shows what will happen and asks first" FontSize="12" Opacity="0.7" />
                             </StackPanel>
                             <ToggleSwitch IsOn="{x:Bind ViewModel.ConfirmDangerousActions, Mode=TwoWay}" HorizontalAlignment="Right" OnContent="" OffContent="" />
-                        </Grid>
-
-                        <MenuFlyoutSeparator />
-
-                        <Grid>
-                            <StackPanel Spacing="2">
-                                <TextBlock Text="Automatic undo snapshots" FontWeight="Medium" />
-                                <TextBlock Text="Record action manifests and state snapshots before file, registry, or service operations" FontSize="12" Opacity="0.7" />
-                            </StackPanel>
-                            <ToggleSwitch IsOn="{x:Bind ViewModel.CreateUndoSnapshots, Mode=TwoWay}" HorizontalAlignment="Right" OnContent="" OffContent="" />
                         </Grid>
                     </StackPanel>
                 </Border>
@@ -91,6 +81,17 @@
                     <StackPanel Spacing="16">
                         <Grid>
                             <StackPanel Spacing="2">
+                                <TextBlock Text="Theme" FontWeight="Medium" />
+                                <TextBlock Text="System follows the Windows setting" FontSize="12" Opacity="0.7" />
+                            </StackPanel>
+                            <ComboBox ItemsSource="{x:Bind ViewModel.Themes}" SelectedItem="{x:Bind ViewModel.Theme, Mode=TwoWay}"
+                                      Width="140" HorizontalAlignment="Right" AutomationProperties.Name="Theme" />
+                        </Grid>
+
+                        <MenuFlyoutSeparator />
+
+                        <Grid>
+                            <StackPanel Spacing="2">
                                 <TextBlock Text="Windows 11 Mica Backdrop" FontWeight="Medium" />
                                 <TextBlock Text="Render window background with dynamic native Mica material" FontSize="12" Opacity="0.7" />
                             </StackPanel>
@@ -107,8 +108,8 @@
                 <Border Background="{ThemeResource CardBackgroundFillColorDefaultBrush}" BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}" BorderThickness="1" CornerRadius="8" Padding="16">
                     <Grid>
                         <StackPanel Spacing="2">
-                            <TextBlock Text="Universal Command Palette" FontWeight="Medium" />
-                            <TextBlock Text="Global shortcut to summon command palette anywhere in Windows" FontSize="12" Opacity="0.7" />
+                            <TextBlock Text="Search shortcut" FontWeight="Medium" />
+                            <TextBlock Text="Opens the search from any program. Leave it empty to turn it off" FontSize="12" Opacity="0.7" />
                         </StackPanel>
                         <TextBox Text="{x:Bind ViewModel.UniversalSearchHotkey, Mode=TwoWay}" Width="140" HorizontalAlignment="Right" TextAlignment="Center" />
                     </Grid>

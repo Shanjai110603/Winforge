@@ -12,11 +12,15 @@
         <MicaBackdrop />
     </Window.SystemBackdrop>
 
-    <Grid>
+    <Grid x:Name="RootGrid">
         <Grid.RowDefinitions>
             <RowDefinition Height="Auto" />
             <RowDefinition Height="*" />
         </Grid.RowDefinitions>
+
+        <!-- Shown when the Mica background is off -->
+        <Border x:Name="PlainBackground" Grid.RowSpan="2" Visibility="Collapsed"
+                Background="{ThemeResource ApplicationPageBackgroundThemeBrush}" />
 
         <!-- Custom Win11 TitleBar Grid -->
         <Grid x:Name="AppTitleBar" Grid.Row="0" Height="48" Padding="16,0,140,0" VerticalAlignment="Center">
@@ -39,7 +43,7 @@
             <Button Grid.Column="1" HorizontalAlignment="Center" Padding="14,6" CornerRadius="8" Background="{ThemeResource CardBackgroundFillColorDefaultBrush}" BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}" Click="OnSearchPillClicked">
                 <StackPanel Orientation="Horizontal" Spacing="10">
                     <FontIcon Glyph="&#xE721;" FontSize="12" Opacity="0.7" />
-                    <TextBlock Text="Search commands, tools, files... [Alt+Space]" FontSize="12" Opacity="0.7" />
+                    <TextBlock x:Name="SearchHint" Text="Search commands and tools" FontSize="12" Opacity="0.7" />
                 </StackPanel>
             </Button>
 
@@ -240,12 +244,13 @@
                     <!-- Search Input Box -->
                     <Grid>
                         <TextBox x:Name="PaletteSearchBox"
-                                 PlaceholderText="Type a command, file, utility, or process..."
+                                 PlaceholderText="Type a command, a page or an installed program..."
                                  Text="{x:Bind PaletteViewModel.SearchText, Mode=TwoWay}"
                                  TextChanged="OnPaletteSearchTextChanged"
                                  FontSize="15"
                                  Padding="10,8"
                                  CornerRadius="8"
+                                 PreviewKeyDown="OnPaletteKeyDown"
                                  Loaded="PaletteSearchBox_Loaded" />
                     </Grid>
 
@@ -254,6 +259,9 @@
                               ItemsSource="{x:Bind PaletteViewModel.FilteredCommands, Mode=OneWay}"
                               SelectedItem="{x:Bind PaletteViewModel.SelectedItem, Mode=TwoWay}"
                               SelectionMode="Single"
+                              IsItemClickEnabled="True"
+                              ItemClick="OnPaletteItemClicked"
+                              PreviewKeyDown="OnPaletteKeyDown"
                               MaxHeight="320">
                         <ListView.ItemTemplate>
                             <DataTemplate x:DataType="vm:PaletteItem">

@@ -1,5 +1,5 @@
 using System.Diagnostics;
-using Microsoft.Win32;
+using System.Runtime.InteropServices;
 using WinForge.Common.Models;
 
 namespace WinForge.Core.Audio;
@@ -7,174 +7,146 @@ namespace WinForge.Core.Audio;
 public interface IAudioStudioService
 {
     IReadOnlyList<AudioDeviceItem> GetDevices();
+
+    /// <summary>Programs that have sound open, as in the Windows volume mixer.</summary>
     IReadOnlyList<AudioSessionItem> GetActiveSessions();
     ActionResult SetSessionVolume(int processId, int volumePercent);
-    ActionResult ToggleSessionMute(int processId);
+    ActionResult SetSessionMute(int processId, bool mute);
 }
 
 public class AudioStudioService : IAudioStudioService
 {
-    private readonly List<AudioSessionItem> _sessionOverrides = new();
+    private const int Playback = 0, Recording = 1;
+    private const int ActiveDevices = 1;
+    private const int AllContexts = 23;
+    private const int ExpiredSession = 2;
+    private const ushort TextValue = 31;
+    private static PropertyKey s_friendlyName = new() { Format = new Guid("a45c254e-df1c-4efd-8020-67d146a850e0"), Id = 14 };
 
     public IReadOnlyList<AudioDeviceItem> GetDevices()
     {
-        var devices = new List<AudioDeviceItem>();
+        var list = new List<AudioDeviceItem>();
+        if (!OperatingSystem.IsWindows()) return list;
 
-        // 1. Scan Playback (Render) Devices from Windows Registry
-        ScanMmDevices(@"SOFTWARE\Microsoft\Windows\CurrentVersion\MMDevices\Audio\Render", AudioDeviceFlow.Playback, devices);
-
-        // 2. Scan Capture Devices from Windows Registry
-        ScanMmDevices(@"SOFTWARE\Microsoft\Windows\CurrentVersion\MMDevices\Audio\Capture", AudioDeviceFlow.Recording, devices);
-
-        if (devices.Count == 0)
+        var enumerator = (IMMDeviceEnumerator)new MMDeviceEnumerator();
+        foreach (var flow in new[] { Playback, Recording })
         {
-            // Fallback default devices
-            devices.Add(new AudioDeviceItem
+            string? defaultId = null;
+            if (enumerator.GetDefaultAudioEndpoint(flow, 0, out var main) == 0) main.GetId(out defaultId);
+
+            foreach (var device in GetDevices(enumerator, flow))
             {
-                Id = "default-render",
-                Name = "Speakers / Headphones (Default Windows Device)",
-                Flow = AudioDeviceFlow.Playback,
-                IsDefault = true,
-                Status = "Active"
-            });
-            devices.Add(new AudioDeviceItem
-            {
-                Id = "default-capture",
-                Name = "Microphone Array (Default Input)",
-                Flow = AudioDeviceFlow.Recording,
-                IsDefault = true,
-                Status = "Active"
-            });
-        }
-        else
-        {
-            // Mark first playback and first capture as default if none marked
-            var firstPlayback = devices.FirstOrDefault(d => d.Flow == AudioDeviceFlow.Playback);
-            if (firstPlayback != null) firstPlayback.IsDefault = true;
-
-            var firstCapture = devices.FirstOrDefault(d => d.Flow == AudioDeviceFlow.Recording);
-            if (firstCapture != null) firstCapture.IsDefault = true;
-        }
-
-        return devices;
-    }
-
-    private static void ScanMmDevices(string subKeyPath, AudioDeviceFlow flow, List<AudioDeviceItem> list)
-    {
-        try
-        {
-            using var baseKey = RegistryKey.OpenBaseKey(RegistryHive.LocalMachine, RegistryView.Registry64);
-            using var key = baseKey.OpenSubKey(subKeyPath);
-            if (key == null) return;
-
-            foreach (var devId in key.GetSubKeyNames())
-            {
-                try
+                if (device.GetId(out var id) != 0) continue;
+                list.Add(new AudioDeviceItem
                 {
-                    using var devSubKey = key.OpenSubKey(devId);
-                    if (devSubKey == null) continue;
-
-                    // Device state: 1 = Active, 2 = Disabled, 4 = NotPresent, 8 = Unplugged
-                    var deviceState = devSubKey.GetValue("DeviceState") as int? ?? 1;
-                    if (deviceState != 1) continue; // Only show active devices
-
-                    using var propsKey = devSubKey.OpenSubKey("Properties");
-                    if (propsKey == null) continue;
-
-                    // PKEY_Device_FriendlyName: {a45c254e-df1c-4efd-8020-67d146a850e0},2
-                    var friendlyName = propsKey.GetValue("{a45c254e-df1c-4efd-8020-67d146a850e0},2") as string;
-                    if (string.IsNullOrWhiteSpace(friendlyName))
-                    {
-                        // Fallback PKEY_DeviceInterface_FriendlyName: {b3f8fa53-0004-438e-9003-51a46e139bfc},6
-                        friendlyName = propsKey.GetValue("{b3f8fa53-0004-438e-9003-51a46e139bfc},6") as string ?? $"Audio Device ({devId.Substring(0, 8)})";
-                    }
-
-                    list.Add(new AudioDeviceItem
-                    {
-                        Id = devId,
-                        Name = friendlyName,
-                        Flow = flow,
-                        IsDefault = false,
-                        Status = "Active"
-                    });
-                }
-                catch { }
+                    Id = id,
+                    Name = GetName(device) ?? "Unnamed device",
+                    Flow = flow == Playback ? AudioDeviceFlow.Playback : AudioDeviceFlow.Recording,
+                    IsDefault = id == defaultId,
+                    Status = id == defaultId ? "Default" : "Active"
+                });
             }
         }
-        catch { }
+        return list;
     }
 
     public IReadOnlyList<AudioSessionItem> GetActiveSessions()
     {
-        var sessions = new List<AudioSessionItem>();
-
-        // System sounds is always present in Windows Audio Session Manager
-        sessions.Add(GetOrCreateSession(0, "System Sounds", "Windows System Sounds", 75));
-
-        try
+        // A program may play on several devices, or open several streams. It is listed once.
+        var list = new List<AudioSessionItem>();
+        foreach (var (processId, volume) in GetSessions())
         {
-            var running = Process.GetProcesses()
-                .Where(p => p.Id > 4 && p.MainWindowHandle != IntPtr.Zero && !string.IsNullOrWhiteSpace(p.MainWindowTitle))
-                .OrderBy(p => p.ProcessName);
-
-            foreach (var p in running)
+            if (list.Any(s => s.ProcessId == processId)) continue;
+            if (volume.GetMasterVolume(out var level) != 0 || volume.GetMute(out var isMuted) != 0) continue;
+            var (name, title) = Describe(processId);
+            list.Add(new AudioSessionItem
             {
-                try
-                {
-                    if (sessions.Any(s => s.ProcessId == p.Id)) continue;
-
-                    var friendlyName = p.MainWindowTitle;
-                    if (friendlyName.Length > 50) friendlyName = friendlyName.Substring(0, 47) + "...";
-
-                    sessions.Add(GetOrCreateSession(p.Id, p.ProcessName, friendlyName, 80));
-                }
-                catch { }
-            }
+                ProcessId = processId,
+                ProcessName = name,
+                DisplayName = title,
+                VolumePercent = Math.Round(level * 100),
+                IsMuted = isMuted
+            });
         }
-        catch { }
-
-        return sessions;
-    }
-
-    private AudioSessionItem GetOrCreateSession(int pid, string procName, string displayName, int defaultVol)
-    {
-        var existing = _sessionOverrides.FirstOrDefault(s => s.ProcessId == pid);
-        if (existing != null)
-        {
-            return existing;
-        }
-
-        var newSession = new AudioSessionItem
-        {
-            ProcessId = pid,
-            ProcessName = procName,
-            DisplayName = displayName,
-            VolumePercent = defaultVol,
-            IsMuted = false
-        };
-        _sessionOverrides.Add(newSession);
-        return newSession;
+        return list.OrderBy(s => s.ProcessId == 0 ? 0 : 1).ThenBy(s => s.DisplayName, StringComparer.CurrentCultureIgnoreCase).ToList();
     }
 
     public ActionResult SetSessionVolume(int processId, int volumePercent)
     {
-        var session = _sessionOverrides.FirstOrDefault(s => s.ProcessId == processId);
-        if (session != null)
-        {
-            session.VolumePercent = Math.Clamp(volumePercent, 0, 100);
-            return ActionResult.Ok($"Set volume for {session.DisplayName} to {session.VolumePercent}%.");
-        }
-        return ActionResult.Fail("Audio session not found.");
+        var percent = Math.Clamp(volumePercent, 0, 100);
+        return Change(processId, (ISimpleAudioVolume v, ref Guid context) => v.SetMasterVolume(percent / 100f, ref context), $"Volume set to {percent}%.");
     }
 
-    public ActionResult ToggleSessionMute(int processId)
+    public ActionResult SetSessionMute(int processId, bool mute) =>
+        Change(processId, (ISimpleAudioVolume v, ref Guid context) => v.SetMute(mute, ref context), mute ? "Muted." : "Sound is on again.");
+
+    private delegate int VolumeChange(ISimpleAudioVolume volume, ref Guid context);
+
+    private static ActionResult Change(int processId, VolumeChange change, string success)
     {
-        var session = _sessionOverrides.FirstOrDefault(s => s.ProcessId == processId);
-        if (session != null)
+        int changed = 0, failed = 0;
+        foreach (var (_, volume) in GetSessions().Where(s => s.ProcessId == processId))
         {
-            session.IsMuted = !session.IsMuted;
-            return ActionResult.Ok($"Mute toggled for {session.DisplayName}: {(session.IsMuted ? "Muted" : "Unmuted")}.");
+            var context = Guid.Empty;
+            if (change(volume, ref context) == 0) changed++;
+            else failed++;
         }
-        return ActionResult.Fail("Audio session not found.");
+        if (failed > 0) return ActionResult.Fail("Windows did not accept the change.");
+        return changed > 0 ? ActionResult.Ok(success, changed) : ActionResult.Fail("This program is no longer playing sound. Refresh the list.");
+    }
+
+    private static List<(int ProcessId, ISimpleAudioVolume Volume)> GetSessions()
+    {
+        var list = new List<(int, ISimpleAudioVolume)>();
+        if (!OperatingSystem.IsWindows()) return list;
+
+        var enumerator = (IMMDeviceEnumerator)new MMDeviceEnumerator();
+        foreach (var device in GetDevices(enumerator, Playback))
+        {
+            var managerId = typeof(IAudioSessionManager2).GUID;
+            if (device.Activate(ref managerId, AllContexts, IntPtr.Zero, out var instance) != 0) continue;
+            if (((IAudioSessionManager2)instance).GetSessionEnumerator(out var sessions) != 0 || sessions.GetCount(out var count) != 0) continue;
+            for (var i = 0; i < count; i++)
+            {
+                if (sessions.GetSession(i, out var session) != 0) continue;
+                var control = (IAudioSessionControl2)session;
+                if (control.GetState(out var state) != 0 || state == ExpiredSession) continue;
+                var isSystemSounds = control.IsSystemSoundsSession() == 0;
+                control.GetProcessId(out var processId);
+                list.Add((isSystemSounds ? 0 : (int)processId, (ISimpleAudioVolume)session));
+            }
+        }
+        return list;
+    }
+
+    private static IEnumerable<IMMDevice> GetDevices(IMMDeviceEnumerator enumerator, int flow)
+    {
+        if (enumerator.EnumAudioEndpoints(flow, ActiveDevices, out var devices) != 0 || devices.GetCount(out var count) != 0) yield break;
+        for (uint i = 0; i < count; i++)
+        {
+            if (devices.Item(i, out var device) == 0) yield return device;
+        }
+    }
+
+    private static string? GetName(IMMDevice device)
+    {
+        if (device.OpenPropertyStore(0, out var properties) != 0 || properties.GetValue(ref s_friendlyName, out var value) != 0) return null;
+        try { return value.Type == TextValue ? Marshal.PtrToStringUni(value.Value) : null; }
+        finally { PropVariant.PropVariantClear(ref value); }
+    }
+
+    private static (string Name, string Title) Describe(int processId)
+    {
+        if (processId == 0) return ("Windows", "System Sounds");
+        try
+        {
+            using var process = Process.GetProcessById(processId);
+            var title = process.MainWindowTitle;
+            return (process.ProcessName, string.IsNullOrWhiteSpace(title) ? process.ProcessName : title);
+        }
+        catch (Exception ex) when (ex is ArgumentException or InvalidOperationException)
+        {
+            return ($"Process {processId}", $"Process {processId}"); // It has just closed
+        }
     }
 }

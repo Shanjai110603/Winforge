@@ -1,7 +1,6 @@
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
-using Microsoft.UI.Xaml.Controls.Primitives;
 using WinForge.App.ViewModels;
 using WinForge.Core.Audio;
 
@@ -22,14 +21,6 @@ public sealed partial class AudioStudioPage : Page
         if (sender is FrameworkElement elem && elem.DataContext is AudioSessionItem item)
         {
             ViewModel.ToggleMuteCommand.Execute(item);
-        }
-    }
-
-    private void VolumeSlider_ValueChanged(object sender, RangeBaseValueChangedEventArgs e)
-    {
-        if (sender is FrameworkElement elem && elem.DataContext is AudioSessionItem item)
-        {
-            ViewModel.SetVolumeCommand.Execute((item, (int)e.NewValue));
         }
     }
 }

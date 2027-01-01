@@ -15,12 +15,4 @@ public sealed partial class PluginCenterPage : Page
         ViewModel = App.Services.GetRequiredService<PluginCenterViewModel>();
         InitializeComponent();
     }
-
-    private void TogglePlugin_Click(object sender, RoutedEventArgs e)
-    {
-        if (sender is FrameworkElement elem && elem.DataContext is PluginItem plugin)
-        {
-            ViewModel.TogglePluginCommand.Execute(plugin);
-        }
-    }
 }

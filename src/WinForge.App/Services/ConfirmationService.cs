@@ -37,6 +37,7 @@ public class ConfirmationService : IConfirmationService
             var dialog = new ContentDialog
             {
                 XamlRoot = root,
+                RequestedTheme = (root.Content as FrameworkElement)?.RequestedTheme ?? ElementTheme.Default,
                 Title = preview.Title,
                 Content = BuildContent(preview),
                 PrimaryButtonText = confirmButtonText,

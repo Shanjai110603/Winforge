@@ -191,7 +191,7 @@ public partial class FileIntelligenceViewModel : ObservableObject
                 await _auditRepository.InsertAsync(new AuditEntry
                 {
                     ModuleId = "files_bulk_rename",
-                    ActionId = "rename_execute",
+                    ActionId = WinForge.Core.Actions.FileUndoActions.Rename,
                     Target = RenameFolderPath,
                     DetailsJson = $"{{\"count\": {result.AffectedCount}}}",
                     RiskLevel = ActionRisk.Review,
@@ -638,7 +638,7 @@ public partial class FileIntelligenceViewModel : ObservableObject
                 await _auditRepository.InsertAsync(new AuditEntry
                 {
                     ModuleId = "files_organizer",
-                    ActionId = "organize_execute",
+                    ActionId = WinForge.Core.Actions.FileUndoActions.Organize,
                     Target = OrganizerFolderPath,
                     DetailsJson = $"{{\"moved\": {result.FilesMoved}}}",
                     RiskLevel = ActionRisk.Review,

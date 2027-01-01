@@ -21,6 +21,9 @@ public interface IInputHookService
     Task<ActionResult> RemoveChordAsync(string chordId);
     Task<ActionResult> ApplyMouseSettingsAsync(MouseEnhancementSettings settings);
 
+    /// <summary>Turns a remap rule or a chord on or off.</summary>
+    Task<ActionResult> SetRuleEnabledAsync(string id, bool isEnabled);
+
     // Adaptive Visualizer & Universal Key Catalog methods
     Task<AdaptiveDeviceLayout> GetAdaptiveLayoutAsync(string deviceId);
     Task<ActionResult> ToggleKeyDisabledAsync(string deviceId, string keyId);
@@ -268,6 +271,30 @@ public class InputHookService : IInputHookService, IDisposable
     [DllImport("kernel32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
     private static extern IntPtr GetModuleHandle(string? lpModuleName);
 
+    [DllImport("user32.dll")] private static extern short GetAsyncKeyState(int key);
+    [DllImport("user32.dll", EntryPoint = "MapVirtualKeyW")] private static extern uint MapVirtualKey(uint key, uint kind);
+    [DllImport("user32.dll", SetLastError = true)] private static extern uint SendInput(uint count, INPUT[] inputs, int size);
+    [DllImport("user32.dll")] private static extern UIntPtr SetTimer(IntPtr window, UIntPtr id, uint milliseconds, IntPtr callback);
+    [DllImport("user32.dll")] private static extern bool KillTimer(IntPtr window, UIntPtr id);
+
+    // A keyboard INPUT. Windows measures it by its largest variant, the mouse one.
+    [StructLayout(LayoutKind.Explicit, Size = 40)]
+    private struct INPUT
+    {
+        [FieldOffset(0)] public uint type;
+        [FieldOffset(8)] public ushort vk;
+        [FieldOffset(10)] public ushort scan;
+        [FieldOffset(12)] public uint flags;
+        [FieldOffset(16)] public uint time;
+        [FieldOffset(24)] public IntPtr extraInfo;
+    }
+
+    /// <summary>Marks the keys WinForge presses itself, so it does not remap them again.</summary>
+    private static readonly IntPtr SentByWinForge = new(0x57464B52);
+    private const uint WM_TIMER = 0x0113;
+    private const int WM_KEYUP = 0x0101;
+    private const int WM_SYSKEYUP = 0x0105;
+
     private const int WH_KEYBOARD_LL = 13;
     private const int WH_MOUSE_LL = 14;
 
@@ -302,6 +329,9 @@ public class InputHookService : IInputHookService, IDisposable
     #endregion
 
     private readonly IKeyCatalogStorage _storage;
+    private readonly string? _rulesPath;
+    private readonly KeyRemapper _remapper;
+    private readonly object _rulesLock = new();
     private readonly List<RemapRuleItem> _rules = new();
     private readonly List<KeyChordItem> _chords = new();
 
@@ -336,28 +366,14 @@ public class InputHookService : IInputHookService, IDisposable
 
     public event Action<string, string>? DeviceKeyActuated;
 
-    public InputHookService(IKeyCatalogStorage? storage = null)
+    /// <param name="rulesPath">Where remaps and chords are kept. Without it they last until WinForge closes.</param>
+    public InputHookService(IKeyCatalogStorage? storage = null, string? rulesPath = null)
     {
         _storage = storage ?? new KeyCatalogStorage();
-
-        // Default power-user sample rules
-        _rules.Add(new RemapRuleItem
-        {
-            TriggerKey = "Caps Lock",
-            TargetAction = "Escape (Tap) / Ctrl (Hold)",
-            TargetCategory = "Remap",
-            IsHoldModifier = true,
-            IsEnabled = true
-        });
-
-        _chords.Add(new KeyChordItem
-        {
-            Key1 = "J",
-            Key2 = "K",
-            MaxDelayMs = 45,
-            ActionDescription = "Send Escape Key (Vim Style)",
-            IsEnabled = true
-        });
+        _rulesPath = rulesPath;
+        _remapper = new KeyRemapper(SendKey, () => IsKeyDown(KeyCombination.Ctrl) || IsKeyDown(KeyCombination.Alt) || IsKeyDown(KeyCombination.Win) || IsKeyDown(0x5C));
+        if (!LoadRules()) AddExampleRules();
+        _remapper.SetRules(_rules, _chords);
 
         // Initialize connected devices and preload their profiles
         try
@@ -372,6 +388,81 @@ public class InputHookService : IInputHookService, IDisposable
         catch { }
 
         StartHookThread();
+    }
+
+    // Examples only. They would change what every keyboard types, so the user turns them on.
+    private void AddExampleRules()
+    {
+        _rules.Add(new RemapRuleItem
+        {
+            TriggerKey = "Caps Lock",
+            TargetAction = "Escape (Tap) / Ctrl (Hold)",
+            TargetCategory = "Remap",
+            IsHoldModifier = true,
+            IsEnabled = false
+        });
+
+        _chords.Add(new KeyChordItem
+        {
+            Key1 = "J",
+            Key2 = "K",
+            MaxDelayMs = 45,
+            ActionDescription = "Send Escape Key (Vim Style)",
+            IsEnabled = false
+        });
+    }
+
+    private record SavedRules(List<RemapRuleItem> Remaps, List<KeyChordItem> Chords);
+
+    private bool LoadRules()
+    {
+        if (_rulesPath == null || !File.Exists(_rulesPath)) return false;
+        try
+        {
+            var saved = System.Text.Json.JsonSerializer.Deserialize<SavedRules>(File.ReadAllText(_rulesPath));
+            if (saved?.Remaps == null || saved.Chords == null) return false;
+            _rules.AddRange(saved.Remaps);
+            _chords.AddRange(saved.Chords);
+            return true;
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or System.Text.Json.JsonException)
+        {
+            return false;
+        }
+    }
+
+    // Call inside the lock. Returns null, or why the rules will be gone after a restart.
+    private string? ApplyRules()
+    {
+        _remapper.SetRules(_rules, _chords);
+        if (_rulesPath == null) return null;
+        try
+        {
+            Directory.CreateDirectory(Path.GetDirectoryName(_rulesPath)!);
+            File.WriteAllText(_rulesPath, System.Text.Json.JsonSerializer.Serialize(new SavedRules(_rules, _chords)));
+            return null;
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            return $" It could not be saved: {ex.Message}";
+        }
+    }
+
+    private static bool IsKeyDown(uint key) => (GetAsyncKeyState((int)key) & 0x8000) != 0;
+
+    private void SendKey(uint key, bool isDown)
+    {
+        const uint extended = 1, release = 2;
+        var isExtended = key is (>= 0x21 and <= 0x28) or 0x2C or 0x2D or 0x2E or 0x5B or 0x5C or 0x5D or 0x6F or 0x90 or 0xA3 or 0xA5 or (>= 0xA6 and <= 0xB7);
+        var input = new INPUT
+        {
+            type = 1,
+            vk = (ushort)key,
+            scan = (ushort)MapVirtualKey(key, 0),
+            flags = (isExtended ? extended : 0) | (isDown ? 0 : release),
+            extraInfo = SentByWinForge
+        };
+        SendInput(1, new[] { input }, Marshal.SizeOf<INPUT>());
     }
 
     #region Hook & Raw Input Background Thread
@@ -400,7 +491,7 @@ public class InputHookService : IInputHookService, IDisposable
 
     private static IntPtr StaticHookCallbackKeyboard(int nCode, IntPtr wParam, IntPtr lParam)
     {
-        foreach (var svc in s_activeHookServices.Values)
+        foreach (var svc in s_activeHookServices.Values.Distinct()) // Each one is listed for its keyboard and its mouse hook
         {
             var res = svc.HookCallbackKeyboard(nCode, wParam, lParam);
             if (res != IntPtr.Zero) return res;
@@ -410,7 +501,7 @@ public class InputHookService : IInputHookService, IDisposable
 
     private static IntPtr StaticHookCallbackMouse(int nCode, IntPtr wParam, IntPtr lParam)
     {
-        foreach (var svc in s_activeHookServices.Values)
+        foreach (var svc in s_activeHookServices.Values.Distinct()) // Each one is listed for its keyboard and its mouse hook
         {
             var res = svc.HookCallbackMouse(nCode, wParam, lParam);
             if (res != IntPtr.Zero) return res;
@@ -488,9 +579,16 @@ public class InputHookService : IInputHookService, IDisposable
         while (GetMessage(out MSG msg, IntPtr.Zero, 0, 0) > 0)
         {
             if (msg.message == WM_CLOSE) break;
+            if (msg.message == WM_TIMER && msg.hwnd == IntPtr.Zero)
+            {
+                KillTimer(IntPtr.Zero, (UIntPtr)(nuint)(nint)msg.wParam);
+                _remapper.CheckWaiting(Environment.TickCount64);
+                continue;
+            }
             TranslateMessage(ref msg);
             DispatchMessage(ref msg);
         }
+        _remapper.ReleaseAll();
 
         if (_keyboardHook != IntPtr.Zero)
         {
@@ -570,6 +668,22 @@ public class InputHookService : IInputHookService, IDisposable
 
     private IntPtr HookCallbackKeyboard(int nCode, IntPtr wParam, IntPtr lParam)
     {
+        if (nCode < 0) return IntPtr.Zero;
+        var pressed = Marshal.PtrToStructure<KBDLLHOOKSTRUCT>(lParam);
+        if (pressed.dwExtraInfo == SentByWinForge) return IntPtr.Zero;
+        if (FilterKeyDown(nCode, wParam, lParam) != IntPtr.Zero) return (IntPtr)1;
+
+        var isDown = wParam == (IntPtr)WM_KEYDOWN || wParam == (IntPtr)WM_SYSKEYDOWN;
+        if (!isDown && wParam != (IntPtr)WM_KEYUP && wParam != (IntPtr)WM_SYSKEYUP) return IntPtr.Zero;
+
+        var now = Environment.TickCount64;
+        var isHandled = _remapper.Handle(pressed.vkCode, isDown, now);
+        if (isDown && _remapper.WaitingUntil is { } until) SetTimer(IntPtr.Zero, UIntPtr.Zero, (uint)Math.Max(10, until - now), IntPtr.Zero);
+        return isHandled ? (IntPtr)1 : IntPtr.Zero;
+    }
+
+    private IntPtr FilterKeyDown(int nCode, IntPtr wParam, IntPtr lParam)
+    {
         if (nCode >= 0 && (wParam == (IntPtr)WM_KEYDOWN || wParam == (IntPtr)WM_SYSKEYDOWN))
         {
             var kbd = Marshal.PtrToStructure<KBDLLHOOKSTRUCT>(lParam);
@@ -636,7 +750,7 @@ public class InputHookService : IInputHookService, IDisposable
             }
         }
 
-        return CallNextHookEx(_keyboardHook, nCode, wParam, lParam);
+        return IntPtr.Zero; // The caller passes it on
     }
 
     private IntPtr HookCallbackMouse(int nCode, IntPtr wParam, IntPtr lParam)
@@ -680,6 +794,7 @@ public class InputHookService : IInputHookService, IDisposable
                 sourceDevId ??= _lastMouseDeviceId ?? _activeDeviceId;
 
                 DeviceKeyActuated?.Invoke(sourceDevId, buttonId);
+                if (buttonId == "Left") return IntPtr.Zero; // Never blocked, or nobody could click it back on
 
                 // PER-DEVICE ISOLATION: Check if button is disabled ONLY for this physical mouse/trackpad
                 if (!string.IsNullOrWhiteSpace(sourceDevId) && _deviceProfiles.TryGetValue(sourceDevId, out var mProfile))
@@ -706,7 +821,7 @@ public class InputHookService : IInputHookService, IDisposable
             }
         }
 
-        return CallNextHookEx(_mouseHook, nCode, wParam, lParam);
+        return IntPtr.Zero; // The caller passes it on
     }
 
     #endregion
@@ -1066,6 +1181,10 @@ public class InputHookService : IInputHookService, IDisposable
     {
         var profile = await _storage.GetProfileAsync(deviceId, deviceId);
         bool nowDisabled;
+        if (buttonId == "Left" && !profile.DisabledMouseButtons.Contains(buttonId))
+        {
+            return ActionResult.Fail("The left button cannot be blocked. You would need it to turn it on again.");
+        }
         if (profile.DisabledMouseButtons.Contains(buttonId))
         {
             profile.DisabledMouseButtons.Remove(buttonId);
@@ -1224,8 +1343,15 @@ public class InputHookService : IInputHookService, IDisposable
 
     #region Mouse & Rule Settings (Legacy)
 
-    public IReadOnlyList<RemapRuleItem> GetActiveRemapRules() => _rules.ToList();
-    public IReadOnlyList<KeyChordItem> GetActiveChords() => _chords.ToList();
+    public IReadOnlyList<RemapRuleItem> GetActiveRemapRules()
+    {
+        lock (_rulesLock) return _rules.ToList();
+    }
+
+    public IReadOnlyList<KeyChordItem> GetActiveChords()
+    {
+        lock (_rulesLock) return _chords.ToList();
+    }
 
     public MouseEnhancementSettings GetMouseSettings()
     {
@@ -1249,35 +1375,68 @@ public class InputHookService : IInputHookService, IDisposable
 
     public Task<ActionResult> AddRemapRuleAsync(RemapRuleItem rule)
     {
-        _rules.Add(rule);
-        return Task.FromResult(ActionResult.Ok($"Added key remap rule '{rule.FormattedRule}'.", 1));
+        if (KeyRemapper.Check(rule) is { } problem) return Task.FromResult(ActionResult.Fail(problem));
+        var trigger = KeyCombination.Parse(rule.TriggerKey);
+        lock (_rulesLock)
+        {
+            if (_rules.Any(r => KeyCombination.Parse(r.TriggerKey)?.Key == trigger!.Key))
+            {
+                return Task.FromResult(ActionResult.Fail($"{rule.TriggerKey} already has a rule. Remove that one first."));
+            }
+            _rules.Add(rule);
+            return Task.FromResult(ActionResult.Ok($"{rule.FormattedRule} works now.{ApplyRules()}", 1));
+        }
     }
 
     public Task<ActionResult> RemoveRemapRuleAsync(string ruleId)
     {
-        var removed = _rules.RemoveAll(r => r.Id == ruleId);
-        return Task.FromResult(ActionResult.Ok("Removed remap rule.", removed));
+        lock (_rulesLock)
+        {
+            var removed = _rules.RemoveAll(r => r.Id == ruleId);
+            return Task.FromResult(ActionResult.Ok($"Removed remap rule.{ApplyRules()}", removed));
+        }
     }
 
     public Task<ActionResult> AddChordAsync(KeyChordItem chord)
     {
-        _chords.Add(chord);
-        return Task.FromResult(ActionResult.Ok($"Added chord rule '{chord.FormattedChord}'.", 1));
+        if (KeyRemapper.Check(chord) is { } problem) return Task.FromResult(ActionResult.Fail(problem));
+        lock (_rulesLock)
+        {
+            _chords.Add(chord);
+            return Task.FromResult(ActionResult.Ok($"{chord.FormattedChord} works now.{ApplyRules()}", 1));
+        }
     }
 
     public Task<ActionResult> RemoveChordAsync(string chordId)
     {
-        var removed = _chords.RemoveAll(c => c.Id == chordId);
-        return Task.FromResult(ActionResult.Ok("Removed chord rule.", removed));
+        lock (_rulesLock)
+        {
+            var removed = _chords.RemoveAll(c => c.Id == chordId);
+            return Task.FromResult(ActionResult.Ok($"Removed chord rule.{ApplyRules()}", removed));
+        }
+    }
+
+    public Task<ActionResult> SetRuleEnabledAsync(string id, bool isEnabled)
+    {
+        lock (_rulesLock)
+        {
+            string name;
+            if (_rules.FirstOrDefault(r => r.Id == id) is { } rule) (rule.IsEnabled, name) = (isEnabled, rule.FormattedRule);
+            else if (_chords.FirstOrDefault(c => c.Id == id) is { } chord) (chord.IsEnabled, name) = (isEnabled, chord.FormattedChord);
+            else return Task.FromResult(ActionResult.Fail("This rule is no longer there."));
+            return Task.FromResult(ActionResult.Ok($"{name} is {(isEnabled ? "on" : "off")}.{ApplyRules()}", 1));
+        }
     }
 
     public Task<ActionResult> ApplyMouseSettingsAsync(MouseEnhancementSettings settings)
     {
         try
         {
-            SystemParametersInfo(SPI_SETWHEELSCROLLLINES, (uint)settings.VerticalScrollLines, IntPtr.Zero, SPIF_UPDATEINIFILE | SPIF_SENDCHANGE);
-            SystemParametersInfo(SPI_SETMOUSESPEED, 0, (IntPtr)settings.PointerSensitivity, SPIF_UPDATEINIFILE | SPIF_SENDCHANGE);
-            return Task.FromResult(ActionResult.Ok("Applied mouse sensitivity and scroll parameters.", 1));
+            var worked = SystemParametersInfo(SPI_SETWHEELSCROLLLINES, (uint)settings.VerticalScrollLines, IntPtr.Zero, SPIF_UPDATEINIFILE | SPIF_SENDCHANGE)
+                & SystemParametersInfo(SPI_SETMOUSESPEED, 0, (IntPtr)settings.PointerSensitivity, SPIF_UPDATEINIFILE | SPIF_SENDCHANGE);
+            return Task.FromResult(worked
+                ? ActionResult.Ok("Applied mouse sensitivity and scroll parameters.", 1)
+                : ActionResult.Fail("Windows did not accept the mouse settings."));
         }
         catch (Exception ex)
         {

@@ -1,5 +1,6 @@
 using Microsoft.Win32;
 using WinForge.Common.Models;
+using WinForge.Core.Storage;
 
 namespace WinForge.Core.Privacy;
 
@@ -12,6 +13,16 @@ public interface IPrivacyService
 
 public class PrivacyService : IPrivacyService
 {
+    private const string AppDiagnosticsKey = @"Software\Microsoft\Windows\CurrentVersion\CapabilityAccessManager\ConsentStore\appDiagnostics";
+    private const string ActivityPolicyKey = @"SOFTWARE\Policies\Microsoft\Windows\System";
+
+    private readonly ICommandRunner _commands;
+
+    public PrivacyService(ICommandRunner? commands = null)
+    {
+        _commands = commands ?? new CommandRunner();
+    }
+
     public IReadOnlyList<PrivacySettingItem> GetPrivacySettings()
     {
         var list = new List<PrivacySettingItem>();
@@ -59,7 +70,7 @@ public class PrivacyService : IPrivacyService
         });
 
         // 4. Activity History
-        var actHistory = ReadDword(Registry.LocalMachine, @"SOFTWARE\Policies\Microsoft\Windows\System", "PublishUserActivities", defaultValue: 1);
+        var actHistory = ReadDword(Registry.LocalMachine, ActivityPolicyKey, "PublishUserActivities", defaultValue: 1);
         list.Add(new PrivacySettingItem
         {
             Id = "activity-history",
@@ -73,7 +84,7 @@ public class PrivacyService : IPrivacyService
         });
 
         // 5. App Diagnostics Access
-        var appDiag = ReadString(Registry.CurrentUser, @"Software\Microsoft\Windows\CurrentVersion\DeviceAccess\Global\{C1D23ACC-752B-4BE4-BDAE-7D37F3927074}", "Value", defaultValue: "Allow");
+        var appDiag = ReadString(Registry.CurrentUser, AppDiagnosticsKey, "Value", defaultValue: "Allow");
         list.Add(new PrivacySettingItem
         {
             Id = "app-diagnostics",
@@ -89,11 +100,11 @@ public class PrivacyService : IPrivacyService
         return list;
     }
 
-    public Task<ActionResult> ToggleSettingAsync(string id)
+    public async Task<ActionResult> ToggleSettingAsync(string id)
     {
         var settings = GetPrivacySettings();
         var item = settings.FirstOrDefault(s => s.Id == id);
-        if (item == null) return Task.FromResult(ActionResult.Fail("Setting not found."));
+        if (item == null) return ActionResult.Fail("Setting not found.");
 
         bool targetPrivate = !item.IsPrivate;
 
@@ -110,37 +121,51 @@ public class PrivacyService : IPrivacyService
                     break;
 
                 case "feedback-frequency":
-                    WriteDword(Registry.CurrentUser, @"Software\Microsoft\Siuf\Rules", "NumberOfSIUFInPeriod", targetPrivate ? 0 : 1);
+                    if (targetPrivate) WriteDword(Registry.CurrentUser, @"Software\Microsoft\Siuf\Rules", "NumberOfSIUFInPeriod", 0);
+                    else DeleteValue(Registry.CurrentUser, @"Software\Microsoft\Siuf\Rules", "NumberOfSIUFInPeriod");
                     break;
 
                 case "app-diagnostics":
-                    WriteString(Registry.CurrentUser, @"Software\Microsoft\Windows\CurrentVersion\DeviceAccess\Global\{C1D23ACC-752B-4BE4-BDAE-7D37F3927074}", "Value", targetPrivate ? "Deny" : "Allow");
+                    WriteString(Registry.CurrentUser, AppDiagnosticsKey, "Value", targetPrivate ? "Deny" : "Allow");
+                    break;
+
+                case "activity-history":
+                    // For the whole PC, so Windows asks for administrator permission.
+                    var arguments = targetPrivate
+                        ? $"add \"HKLM\\{ActivityPolicyKey}\" /v PublishUserActivities /t REG_DWORD /d 0 /f"
+                        : $"delete \"HKLM\\{ActivityPolicyKey}\" /v PublishUserActivities /f";
+                    var exitCode = await _commands.RunElevatedAsync(Path.Combine(Environment.SystemDirectory, "reg.exe"), arguments);
+                    if (exitCode == null) return ActionResult.Fail($"{item.Title} was not changed, because administrator permission was not given.");
                     break;
 
                 default:
-                    return Task.FromResult(ActionResult.Fail($"Setting {id} requires administrative elevation."));
+                    return ActionResult.Fail($"{item.Title} cannot be changed here.");
             }
 
-            return Task.FromResult(ActionResult.Ok($"Updated {item.Title} to {(targetPrivate ? "Protected (Private)" : "Default")}."));
+            // Work settings can be locked by an administrator, so look at what Windows uses now.
+            return GetPrivacySettings().First(s => s.Id == id).IsPrivate == targetPrivate
+                ? ActionResult.Ok($"{item.Title}: {(targetPrivate ? "turned off" : "back to the Windows default")}.")
+                : ActionResult.Fail($"Windows did not accept the change to {item.Title}.");
         }
         catch (Exception ex)
         {
-            return Task.FromResult(ActionResult.Fail($"Failed to update setting: {ex.Message}"));
+            return ActionResult.Fail($"{item.Title} could not be changed: {ex.Message}");
         }
     }
 
     public async Task<ActionResult> ApplyAllRecommendationsAsync()
     {
         int applied = 0;
-        var settings = GetPrivacySettings();
-
-        foreach (var s in settings.Where(x => !x.IsPrivate))
+        var failures = new List<string>();
+        foreach (var setting in GetPrivacySettings().Where(s => !s.IsPrivate))
         {
-            var res = await ToggleSettingAsync(s.Id);
-            if (res.Success) applied++;
+            var result = await ToggleSettingAsync(setting.Id);
+            if (result.Success) applied++;
+            else failures.Add(result.Message);
         }
 
-        return ActionResult.Ok($"Successfully hardened {applied} Windows privacy & telemetry settings.");
+        if (failures.Count > 0) return ActionResult.Fail($"{applied} settings changed. {string.Join(" ", failures)}");
+        return ActionResult.Ok(applied == 0 ? "All settings were private already." : $"{applied} settings changed.", applied);
     }
 
     private static int ReadDword(RegistryKey root, string subKey, string valueName, int defaultValue)
@@ -173,6 +198,12 @@ public class PrivacyService : IPrivacyService
     {
         using var key = root.CreateSubKey(subKey);
         key.SetValue(valueName, val, RegistryValueKind.DWord);
+    }
+
+    private static void DeleteValue(RegistryKey root, string subKey, string valueName)
+    {
+        using var key = root.OpenSubKey(subKey, writable: true);
+        key?.DeleteValue(valueName, throwOnMissingValue: false);
     }
 
     private static void WriteString(RegistryKey root, string subKey, string valueName, string val)

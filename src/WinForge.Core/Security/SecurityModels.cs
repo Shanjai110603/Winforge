@@ -6,20 +6,24 @@ namespace WinForge.Core.Security;
 
 public class SecurityShieldStatus
 {
-    public int OverallScorePercent { get; init; } = 100;
-    public HealthRating OverallRating { get; init; } = HealthRating.Good;
-    public string Headline { get; init; } = "Your PC is protected.";
+    public int OverallScorePercent { get; init; }
+    public HealthRating OverallRating { get; init; } = HealthRating.Unknown;
+    public string Headline { get; init; } = "Checking...";
     public bool IsAntivirusActive { get; init; }
-    public string AntivirusName { get; init; } = "Windows Defender";
+    public string AntivirusName { get; init; } = string.Empty;
+    public string AntivirusStatusMessage { get; init; } = string.Empty;
     public bool IsAntivirusUpToDate { get; init; }
     public bool IsFirewallActive { get; init; }
-    public string FirewallStatusMessage { get; init; } = "Active on all networks";
+    public string FirewallStatusMessage { get; init; } = string.Empty;
     public bool IsUacOptimal { get; init; }
-    public string UacStatusMessage { get; init; } = "Optimal security level";
+    public string UacStatusMessage { get; init; } = string.Empty;
     public bool IsBitLockerActive { get; init; }
-    public string BitLockerStatusMessage { get; init; } = "Drive C: Encrypted";
+    public string BitLockerStatusMessage { get; init; } = string.Empty;
     public bool IsUsbAutorunDisabled { get; init; }
+    public string UsbStatusMessage { get; init; } = string.Empty;
     public int PassedChecksCount { get; init; }
+
+    /// <summary>Checks Windows would answer. The others do not count towards the score.</summary>
     public int TotalChecksCount { get; init; } = 5;
 
     public string ScoreBadge => $"{OverallScorePercent}% Protected";
