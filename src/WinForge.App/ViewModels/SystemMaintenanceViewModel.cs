@@ -1,6 +1,7 @@
 using System.Collections.ObjectModel;
 using CommunityToolkit.Mvvm.ComponentModel;
 using CommunityToolkit.Mvvm.Input;
+using WinForge.App.Services;
 using WinForge.Common.Enums;
 using WinForge.Common.Models;
 using WinForge.Core.Maintenance;
@@ -12,11 +13,13 @@ public partial class SystemMaintenanceViewModel : ObservableObject
 {
     private readonly ISystemCleaner _systemCleaner;
     private readonly IAuditRepository _auditRepository;
+    private readonly IConfirmationService _confirmation;
 
-    public SystemMaintenanceViewModel(ISystemCleaner systemCleaner, IAuditRepository auditRepository)
+    public SystemMaintenanceViewModel(ISystemCleaner systemCleaner, IAuditRepository auditRepository, IConfirmationService confirmation)
     {
         _systemCleaner = systemCleaner;
         _auditRepository = auditRepository;
+        _confirmation = confirmation;
     }
 
     [ObservableProperty]
@@ -67,9 +70,11 @@ public partial class SystemMaintenanceViewModel : ObservableObject
 
             TotalJunkSizeFormatted = FormatBytes(totalBytes);
             TotalJunkFiles = totalFiles;
-            HasJunkItems = totalBytes > 0;
+            HasJunkItems = totalFiles > 0;
+            int inaccessible = categories.Sum(c => c.InaccessibleFolders);
 
-            StatusMessage = $"Scan complete: Found {TotalJunkFiles:N0} temporary/cache files ({TotalJunkSizeFormatted}) ready for safe cleanup.";
+            StatusMessage = $"Found {TotalJunkFiles:N0} files ({TotalJunkSizeFormatted}) that can be deleted." +
+                (inaccessible > 0 ? $" {inaccessible:N0} folders could not be opened without administrator rights." : string.Empty);
         }
         catch (Exception ex)
         {
@@ -84,39 +89,67 @@ public partial class SystemMaintenanceViewModel : ObservableObject
     [RelayCommand]
     public async Task CleanSelectedAsync()
     {
-        var selected = JunkCategories.Where(c => c.IsSelected && c.SizeBytes > 0).ToList();
+        var selected = JunkCategories.Where(c => c.IsSelected && c.FileCount > 0).ToList();
         if (selected.Count == 0)
         {
             StatusMessage = "No categories selected or no files to clean.";
             return;
         }
 
+        var result = await ConfirmAndCleanAsync(selected);
+        if (result == null) return;
+
+        // Show the remaining size, but keep the outcome on screen.
+        await ScanJunkAsync();
+        StatusMessage = result.Message;
+    }
+
+    /// <summary>Scan, confirm and clean in one step, for the tray menu and command palette.</summary>
+    public async Task<ActionResult> QuickCleanAsync()
+    {
+        if (IsBusy) return ActionResult.Fail("Another maintenance task is still running.");
+
+        var categories = await _systemCleaner.ScanJunkAsync();
+        var selected = categories.Where(c => c.IsSelected && c.FileCount > 0).ToList();
+        if (selected.Count == 0) return ActionResult.Ok("There is nothing to clean.");
+
+        return await ConfirmAndCleanAsync(selected) ?? ActionResult.Fail("Cancelled. Nothing was deleted.");
+    }
+
+    /// <summary>Returns null if the user cancelled.</summary>
+    private async Task<ActionResult?> ConfirmAndCleanAsync(IReadOnlyList<JunkCategoryItem> selected)
+    {
+        if (!await _confirmation.ConfirmAsync(_systemCleaner.GenerateCleanPreview(selected), "Delete"))
+        {
+            StatusMessage = "Cancelled. Nothing was deleted.";
+            return null;
+        }
+
         IsBusy = true;
-        StatusMessage = "Safely purging unlocked temporary and cache files older than 24 hours...";
+        StatusMessage = "Deleting temporary files...";
 
         try
         {
-            var result = await _systemCleaner.CleanJunkAsync(selected, olderThanHours: 24);
-
-            StatusMessage = $"Clean complete: Reclaimed {result.FormattedBytesReclaimed} ({result.TotalFilesDeleted:N0} files removed). {result.FailedFilesCount} locked file(s) safely skipped.";
+            var result = await _systemCleaner.CleanJunkAsync(selected);
+            StatusMessage = result.Summary;
 
             await _auditRepository.InsertAsync(new AuditEntry
             {
                 ModuleId = "system_maintenance",
                 ActionId = "junk_clean",
-                Target = $"{result.CleanedCategories.Count} categories",
-                DetailsJson = $"{{\"deletedFiles\": {result.TotalFilesDeleted}, \"bytesReclaimed\": {result.TotalBytesReclaimed}}}",
+                Target = string.Join(", ", selected.Select(c => c.Name)),
+                DetailsJson = $"{{\"deletedFiles\": {result.TotalFilesDeleted}, \"bytesReclaimed\": {result.TotalBytesReclaimed}, \"failedFiles\": {result.FailedFilesCount}}}",
                 RiskLevel = ActionRisk.Review,
                 IsUndoable = false,
-                Status = "Success"
+                Status = result.RemovedAnything ? "Success" : "Failed"
             });
 
-            // Rescan
-            await ScanJunkAsync();
+            return result.RemovedAnything ? ActionResult.Ok(result.Summary, result.TotalFilesDeleted) : ActionResult.Fail(result.Summary);
         }
         catch (Exception ex)
         {
             StatusMessage = $"Error cleaning: {ex.Message}";
+            return ActionResult.Fail(StatusMessage);
         }
         finally
         {

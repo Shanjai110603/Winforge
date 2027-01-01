@@ -132,6 +132,7 @@ public partial class App : Application
         // System Tray & Notifications (Milestone 2)
         services.AddSingleton<ISystemTrayService, SystemTrayService>();
         services.AddSingleton<INotificationService, NotificationService>();
+        services.AddSingleton<IConfirmationService, ConfirmationService>();
 
         // ViewModels (Singletons to preserve tab states and support CLI background execution)
         services.AddSingleton<ShellViewModel>();
@@ -184,21 +185,25 @@ public partial class App : Application
             // Initialize System Tray
             var trayService = Services.GetRequiredService<ISystemTrayService>();
             var shellVm = Services.GetRequiredService<ShellViewModel>();
-            var cleaner = Services.GetRequiredService<WinForge.Core.Maintenance.ISystemCleaner>();
             var hwnd = WinRT.Interop.WindowNative.GetWindowHandle(MainWindow);
 
             trayService.Initialize(
                 hwnd,
                 onRestoreRequested: () => mainWin.RestoreFromTray(),
                 onProfileSwitchRequested: p => shellVm.SwitchProfileCommand.Execute(p.ToString()),
-                onQuickCleanRequested: () =>
+                onQuickCleanRequested: async () =>
                 {
-                    _ = Task.Run(async () =>
+                    try
                     {
-                        var categories = await cleaner.ScanJunkAsync();
-                        var res = await cleaner.CleanJunkAsync(categories);
-                        notifService.ShowNotification("Quick Clean Complete", $"Safely reclaimed {res.FormattedBytesReclaimed} of temporary cache files.");
-                    });
+                        var maintenance = Services.GetRequiredService<SystemMaintenanceViewModel>();
+                        var result = await maintenance.QuickCleanAsync();
+                        notifService.ShowNotification("Quick Clean", result.Message);
+                    }
+                    catch (Exception ex)
+                    {
+                        Log.Error(ex, "Quick clean from the tray failed");
+                        notifService.ShowNotification("Quick Clean failed", ex.Message, "Error");
+                    }
                 },
                 onExitRequested: () => mainWin.ForceExit());
 

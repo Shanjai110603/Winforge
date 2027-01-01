@@ -1,6 +1,7 @@
 using System.Collections.Concurrent;
 using WinForge.Common.Enums;
 using WinForge.Common.Models;
+using WinForge.Core.Safety;
 
 namespace WinForge.Core.Storage;
 
@@ -139,6 +140,49 @@ public class StorageAnalyzer : IStorageAnalyzer
     private static readonly HashSet<string> DocumentExtensions = new(StringComparer.OrdinalIgnoreCase) { ".pdf", ".docx", ".doc", ".xlsx", ".xls", ".pptx", ".txt", ".md", ".csv" };
     private static readonly HashSet<string> DevJunkFolderNames = new(StringComparer.OrdinalIgnoreCase) { "node_modules", ".vs", "bin", "obj", ".gradle", ".cargo", "target", ".nuget", ".pytest_cache", "__pycache__" };
 
+    private readonly IRecycleBin _recycleBin;
+
+    public StorageAnalyzer(IRecycleBin? recycleBin = null)
+    {
+        _recycleBin = recycleBin ?? new WindowsRecycleBin();
+    }
+
+    /// <summary>
+    /// True only for folders a build tool will recreate. Names like "bin" or "target" are common
+    /// in installed programs, so the project file that produces the folder must sit beside it.
+    /// </summary>
+    public static bool IsRebuildableFolder(DirectoryInfo dir)
+    {
+        var parent = dir.Parent;
+        if (parent == null || PathGuard.IsLink(dir) || PathGuard.IsProtected(dir.FullName)) return false;
+
+        // Tools keep installed packages in dot folders (.vscode, .nvm): those are not projects.
+        for (var p = parent; p != null; p = p.Parent)
+        {
+            if (p.Name.StartsWith('.')) return false;
+        }
+
+        try
+        {
+            return dir.Name.ToLowerInvariant() switch
+            {
+                "node_modules" => Has("package.json"),
+                "bin" or "obj" => Has("*.csproj", "*.vbproj", "*.fsproj"),
+                ".vs" => Has("*.sln", "*.slnx", "*.csproj"),
+                "target" => Has("Cargo.toml", "pom.xml"),
+                ".gradle" => Has("build.gradle", "build.gradle.kts", "settings.gradle", "settings.gradle.kts"),
+                "__pycache__" or ".pytest_cache" => true,
+                _ => false
+            };
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            return false;
+        }
+
+        bool Has(params string[] patterns) => patterns.Any(p => parent.EnumerateFiles(p).Any());
+    }
+
     public async Task<StorageScanResult> AnalyzeDirectoryAsync(
         string rootPath,
         int maxDepth = 4,
@@ -170,6 +214,7 @@ public class StorageAnalyzer : IStorageAnalyzer
             var rootNode = ScanDirectoryRecursive(
                 new DirectoryInfo(rootPath),
                 currentDepth: 0,
+                insideRebuildable: false,
                 maxDepth: maxDepth,
                 ref scannedFiles,
                 largestFiles,
@@ -231,6 +276,7 @@ public class StorageAnalyzer : IStorageAnalyzer
     private StorageNode ScanDirectoryRecursive(
         DirectoryInfo dir,
         int currentDepth,
+        bool insideRebuildable,
         int maxDepth,
         ref int scannedFiles,
         ConcurrentBag<StorageFileItem> largestFiles,
@@ -253,6 +299,8 @@ public class StorageAnalyzer : IStorageAnalyzer
 
         // Check if current directory is a developer junk directory
         bool isDevJunk = DevJunkFolderNames.Contains(dir.Name);
+        // Folders nested in one already listed would be counted twice.
+        bool isRebuildable = isDevJunk && !insideRebuildable && IsRebuildableFolder(dir);
 
         // 1. Enumerate files in this directory
         try
@@ -308,7 +356,7 @@ public class StorageAnalyzer : IStorageAnalyzer
                 cancellationToken.ThrowIfCancellationRequested();
 
                 // Skip symbolic links/junctions to prevent infinite recursion
-                if (subDir.Attributes.HasFlag(FileAttributes.ReparsePoint))
+                if (PathGuard.IsLink(subDir))
                 {
                     continue;
                 }
@@ -318,6 +366,7 @@ public class StorageAnalyzer : IStorageAnalyzer
                 var childNode = ScanDirectoryRecursive(
                     subDir,
                     currentDepth + 1,
+                    insideRebuildable || isRebuildable,
                     maxDepth,
                     ref scannedFiles,
                     largestFiles,
@@ -349,7 +398,7 @@ public class StorageAnalyzer : IStorageAnalyzer
         node.Children.Sort((a, b) => b.TotalSizeBytes.CompareTo(a.TotalSizeBytes));
 
         // If this folder is developer junk and has size > 1MB, record it
-        if (isDevJunk && localSize > 1024 * 1024)
+        if (isRebuildable && localSize > 1024 * 1024)
         {
             devJunkFolders.Add(new DeveloperJunkItem(dir.FullName, dir.Name, localSize));
         }
@@ -379,6 +428,8 @@ public class StorageAnalyzer : IStorageAnalyzer
 
         int cleanedCount = 0;
         long bytesFreed = 0;
+        int failedCount = 0;
+        string? firstError = null;
 
         await Task.Run(() =>
         {
@@ -388,28 +439,30 @@ public class StorageAnalyzer : IStorageAnalyzer
 
                 try
                 {
-                    if (Directory.Exists(item.FullPath))
+                    if (!Directory.Exists(item.FullPath)) continue;
+                    if (!IsRebuildableFolder(new DirectoryInfo(item.FullPath)))
                     {
-                        Microsoft.VisualBasic.FileIO.FileSystem.DeleteDirectory(
-                            item.FullPath,
-                            Microsoft.VisualBasic.FileIO.UIOption.OnlyErrorDialogs,
-                            Microsoft.VisualBasic.FileIO.RecycleOption.SendToRecycleBin);
-
-                        cleanedCount++;
-                        bytesFreed += item.SizeBytes;
+                        throw new IOException($"'{item.FullPath}' no longer looks like a build folder.");
                     }
+
+                    _recycleBin.Recycle(item.FullPath);
+                    cleanedCount++;
+                    bytesFreed += item.SizeBytes;
                 }
-                catch
+                catch (Exception ex) when (ex is not OperationCanceledException)
                 {
-                    // Skip if locked
+                    failedCount++;
+                    firstError ??= ex.Message;
                 }
             }
         }, cancellationToken);
 
-        return ActionResult.Ok(
-            $"Cleaned {cleanedCount} developer folders, reclaiming {FormatBytes(bytesFreed)} to Recycle Bin.",
-            affectedCount: cleanedCount,
-            isUndoable: true);
+        var message = $"Moved {cleanedCount} build folders ({FormatBytes(bytesFreed)}) to the Recycle Bin. Empty the bin to free the space.";
+        if (failedCount > 0) message += $" {failedCount} could not be removed: {firstError}";
+
+        return cleanedCount > 0
+            ? ActionResult.Ok(message, affectedCount: cleanedCount)
+            : ActionResult.Fail(message);
     }
 
     private static string FormatBytes(long bytes)

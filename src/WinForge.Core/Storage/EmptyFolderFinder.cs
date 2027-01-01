@@ -1,4 +1,5 @@
 using WinForge.Common.Models;
+using WinForge.Core.Safety;
 
 namespace WinForge.Core.Storage;
 
@@ -23,15 +24,6 @@ public interface IEmptyFolderFinder
 
 public class EmptyFolderFinder : IEmptyFolderFinder
 {
-    private static readonly HashSet<string> ExcludedFolderNames = new(StringComparer.OrdinalIgnoreCase)
-    {
-        "$Recycle.Bin",
-        "System Volume Information",
-        "Recovery",
-        "Windows",
-        "AppData"
-    };
-
     public async Task<EmptyFolderScanResult> FindEmptyFoldersAsync(
         string rootPath,
         IProgress<string>? progress = null,
@@ -47,7 +39,7 @@ public class EmptyFolderFinder : IEmptyFolderFinder
         return await Task.Run(() =>
         {
             var emptyFolders = new List<EmptyFolderItem>();
-            CheckDirectoryRecursive(new DirectoryInfo(rootPath), emptyFolders, progress, cancellationToken);
+            CheckDirectoryRecursive(new DirectoryInfo(rootPath), isRoot: true, emptyFolders, progress, cancellationToken);
             sw.Stop();
 
             return new EmptyFolderScanResult(
@@ -59,14 +51,22 @@ public class EmptyFolderFinder : IEmptyFolderFinder
 
     private static bool CheckDirectoryRecursive(
         DirectoryInfo dir,
+        bool isRoot,
         List<EmptyFolderItem> emptyFolders,
         IProgress<string>? progress,
         CancellationToken cancellationToken)
     {
         cancellationToken.ThrowIfCancellationRequested();
 
-        // Skip excluded system folders
-        if (ExcludedFolderNames.Contains(dir.Name))
+        // Links are items in their own right, and hidden or system folders are there for a reason.
+        if (!isRoot && (PathGuard.IsLink(dir) || (dir.Attributes & (FileAttributes.Hidden | FileAttributes.System)) != 0))
+        {
+            return false;
+        }
+
+        // Never offer system folders, or personal folders like Downloads, even when they are empty.
+        bool isProtected = PathGuard.IsProtected(dir.FullName);
+        if (!isRoot && isProtected && !PathGuard.IsProtectedContainerOnly(dir.FullName))
         {
             return false;
         }
@@ -82,7 +82,7 @@ public class EmptyFolderFinder : IEmptyFolderFinder
             foreach (var sub in subDirs)
             {
                 // Recursive check
-                bool childIsEmpty = CheckDirectoryRecursive(sub, emptyFolders, progress, cancellationToken);
+                bool childIsEmpty = CheckDirectoryRecursive(sub, isRoot: false, emptyFolders, progress, cancellationToken);
                 if (!childIsEmpty)
                 {
                     allChildrenEmpty = false;
@@ -90,7 +90,7 @@ public class EmptyFolderFinder : IEmptyFolderFinder
             }
 
             // If it has 0 files and all children (if any) are empty (or no children)
-            if (files.Length == 0 && allChildrenEmpty)
+            if (!isRoot && !isProtected && files.Length == 0 && allChildrenEmpty)
             {
                 emptyFolders.Add(new EmptyFolderItem(dir.FullName, dir.Name, dir.CreationTime));
                 return true;
@@ -120,9 +120,11 @@ public class EmptyFolderFinder : IEmptyFolderFinder
         return await Task.Run(() =>
         {
             int deletedCount = 0;
+            int notEmptyCount = 0;
             int failedCount = 0;
+            string? firstError = null;
 
-            // Sort by depth descending (deepest folders first) so children are deleted before parents
+            // Deepest folders first, so children are deleted before their parents
             var sorted = folderPaths
                 .OrderByDescending(p => p.Count(c => c == Path.DirectorySeparatorChar || c == Path.AltDirectorySeparatorChar))
                 .ToList();
@@ -133,31 +135,35 @@ public class EmptyFolderFinder : IEmptyFolderFinder
 
                 try
                 {
-                    if (Directory.Exists(path))
+                    if (!Directory.Exists(path)) continue;
+
+                    if (PathGuard.IsProtected(path) || PathGuard.IsLink(new DirectoryInfo(path)))
                     {
-                        // Ensure it's still empty or only contains empty dirs
-                        var entries = Directory.GetFileSystemEntries(path);
-                        if (entries.Length == 0)
-                        {
-                            Directory.Delete(path, recursive: false);
-                            deletedCount++;
-                        }
-                        else
-                        {
-                            // Directory is not empty (e.g. child delete failed or new files were added); protect user data
-                            failedCount++;
-                        }
+                        failedCount++;
+                        firstError ??= $"'{path}' is a protected folder.";
+                    }
+                    else if (Directory.EnumerateFileSystemEntries(path).Any())
+                    {
+                        notEmptyCount++; // Something was added, or a child could not be deleted
+                    }
+                    else
+                    {
+                        PathGuard.DeleteEmptyDirectory(path);
+                        deletedCount++;
                     }
                 }
-                catch
+                catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
                 {
                     failedCount++;
+                    firstError ??= ex.Message;
                 }
             }
 
-            return ActionResult.Ok(
-                $"Successfully purged {deletedCount} empty directories ({failedCount} locked/failed).",
-                deletedCount);
+            var message = $"Deleted {deletedCount} empty folders.";
+            if (notEmptyCount > 0) message += $" {notEmptyCount} skipped because they are not empty.";
+            if (failedCount > 0) message += $" {failedCount} could not be deleted: {firstError}";
+
+            return deletedCount > 0 ? ActionResult.Ok(message, deletedCount) : ActionResult.Fail(message);
         }, cancellationToken);
     }
 }

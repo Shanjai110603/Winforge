@@ -134,14 +134,14 @@
 
                     <StackPanel Grid.Column="1" Spacing="4" VerticalAlignment="Center">
                         <TextBlock Text="Developer Build Caches &amp; Node Modules Detected" FontWeight="Bold"/>
-                        <TextBlock Text="Clean reclaimable build artifacts and node_modules folders to instantly recover massive disk space." Opacity="0.8"/>
+                        <TextBlock Text="Build output and package folders your tools can recreate. They go to the Recycle Bin." Opacity="0.8"/>
                     </StackPanel>
 
                     <Button Grid.Column="2" Style="{StaticResource AccentButtonStyle}" VerticalAlignment="Center"
                             Command="{x:Bind ViewModel.CleanDeveloperJunkCommand}">
                         <StackPanel Orientation="Horizontal" Spacing="6">
                             <FontIcon Glyph="&#xE74D;" FontSize="14"/>
-                            <TextBlock Text="Reclaim Space"/>
+                            <TextBlock Text="Review and Remove..."/>
                         </StackPanel>
                     </Button>
                 </Grid>
@@ -265,7 +265,7 @@
                                 Command="{x:Bind ViewModel.PurgeEmptyFoldersCommand}">
                             <StackPanel Orientation="Horizontal" Spacing="6">
                                 <FontIcon Glyph="&#xE74D;" FontSize="14"/>
-                                <TextBlock Text="Purge All Empty Folders"/>
+                                <TextBlock Text="Delete Empty Folders..."/>
                             </StackPanel>
                         </Button>
                     </Grid>

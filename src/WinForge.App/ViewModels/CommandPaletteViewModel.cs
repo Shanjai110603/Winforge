@@ -32,7 +32,7 @@ public partial class CommandPaletteViewModel : ObservableObject
 {
     private readonly IModuleRegistry _moduleRegistry;
     private readonly IActionEngine _actionEngine;
-    private readonly WinForge.Core.Maintenance.ISystemCleaner _cleaner;
+    private readonly SystemMaintenanceViewModel _maintenance;
     private readonly WinForge.Core.Network.INetworkService _networkService;
     private readonly WinForge.Core.Privacy.IPrivacyService _privacyService;
     private readonly WinForge.Core.Media.IScreenColorPickerService _colorPickerService;
@@ -60,7 +60,7 @@ public partial class CommandPaletteViewModel : ObservableObject
     public CommandPaletteViewModel(
         IModuleRegistry moduleRegistry,
         IActionEngine actionEngine,
-        WinForge.Core.Maintenance.ISystemCleaner cleaner,
+        SystemMaintenanceViewModel maintenance,
         WinForge.Core.Network.INetworkService networkService,
         WinForge.Core.Privacy.IPrivacyService privacyService,
         WinForge.Core.Media.IScreenColorPickerService colorPickerService,
@@ -72,7 +72,7 @@ public partial class CommandPaletteViewModel : ObservableObject
     {
         _moduleRegistry = moduleRegistry;
         _actionEngine = actionEngine;
-        _cleaner = cleaner;
+        _maintenance = maintenance;
         _networkService = networkService;
         _privacyService = privacyService;
         _colorPickerService = colorPickerService;
@@ -274,16 +274,11 @@ public partial class CommandPaletteViewModel : ObservableObject
         {
             Id = "cmd:clean:junk",
             Title = "Clean System Junk & Temp Files",
-            Subtitle = "Safely removes Windows temporary files, crash dumps, and caches",
+            Subtitle = "Shows what will be removed, then deletes temporary files, crash dumps, and caches",
             Category = "Maintenance",
             IconGlyph = "\uE74D",
-            Risk = ActionRisk.Safe,
-            ActionToExecute = async () =>
-            {
-                var categories = await _cleaner.ScanJunkAsync();
-                var res = await _cleaner.CleanJunkAsync(categories);
-                return ActionResult.Ok($"Cleaned {res.TotalFilesDeleted} files, reclaiming {res.FormattedBytesReclaimed}.");
-            }
+            Risk = ActionRisk.Review,
+            ActionToExecute = () => _maintenance.QuickCleanAsync()
         });
     }
 

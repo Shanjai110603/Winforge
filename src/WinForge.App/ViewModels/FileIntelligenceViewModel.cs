@@ -1,6 +1,7 @@
 using System.Collections.ObjectModel;
 using CommunityToolkit.Mvvm.ComponentModel;
 using CommunityToolkit.Mvvm.Input;
+using WinForge.App.Services;
 using WinForge.Common.Enums;
 using WinForge.Common.Models;
 using WinForge.Core.Actions;
@@ -17,6 +18,7 @@ public partial class FileIntelligenceViewModel : ObservableObject
     private readonly IFileOrganizerService _organizerService;
     private readonly IActionEngine _actionEngine;
     private readonly IAuditRepository _auditRepository;
+    private readonly IConfirmationService _confirmation;
 
     public FileIntelligenceViewModel(
         IBulkRenameEngine renameEngine,
@@ -24,7 +26,8 @@ public partial class FileIntelligenceViewModel : ObservableObject
         IFileChecksumService checksumService,
         IFileOrganizerService organizerService,
         IActionEngine actionEngine,
-        IAuditRepository auditRepository)
+        IAuditRepository auditRepository,
+        IConfirmationService confirmation)
     {
         _renameEngine = renameEngine;
         _duplicateDetector = duplicateDetector;
@@ -32,6 +35,7 @@ public partial class FileIntelligenceViewModel : ObservableObject
         _organizerService = organizerService;
         _actionEngine = actionEngine;
         _auditRepository = auditRepository;
+        _confirmation = confirmation;
 
         // Default folder to user's Documents
         var defaultFolder = Environment.GetFolderPath(Environment.SpecialFolder.MyDocuments);
@@ -312,6 +316,9 @@ public partial class FileIntelligenceViewModel : ObservableObject
 
             var groups = await _duplicateDetector.ScanDuplicatesAsync(options, progress);
 
+            // Preselect all but the oldest copy before the list is shown
+            _duplicateDetector.ApplySelectionPolicy(groups, DuplicateSelectionPolicy.KeepOldest);
+
             DuplicateGroups.Clear();
             long totalWasted = 0;
             foreach (var g in groups)
@@ -323,9 +330,6 @@ public partial class FileIntelligenceViewModel : ObservableObject
             DuplicateGroupsCount = groups.Count;
             HasDuplicates = groups.Count > 0;
             TotalWastedSpaceText = FormatBytes(totalWasted);
-
-            // Auto-apply smart policy: Keep Oldest
-            _duplicateDetector.ApplySelectionPolicy(groups, DuplicateSelectionPolicy.KeepOldest);
 
             DuplicateScanProgress = groups.Count > 0
                 ? $"Found {groups.Count} sets of duplicate files ({TotalWastedSpaceText} reclaimable space)."
@@ -363,11 +367,25 @@ public partial class FileIntelligenceViewModel : ObservableObject
     {
         if (DuplicateGroups.Count == 0) return;
 
-        var result = await _duplicateDetector.DeleteSelectedDuplicatesAsync(DuplicateGroups.ToList(), moveToRecycleBin: true);
-
-        if (result.Success)
+        var preview = _duplicateDetector.GenerateDeletionPreview(DuplicateGroups.ToList());
+        if (preview.AffectedItems.Count == 0)
         {
-            DuplicateScanProgress = result.Message;
+            DuplicateScanProgress = "No duplicate files are selected.";
+            return;
+        }
+
+        if (!await _confirmation.ConfirmAsync(preview, "Move to Recycle Bin"))
+        {
+            DuplicateScanProgress = "Cancelled. Nothing was deleted.";
+            return;
+        }
+
+        ActionResult result;
+        IsDuplicateScanning = true;
+        DuplicateScanProgress = "Checking and removing duplicates...";
+        try
+        {
+            result = await _duplicateDetector.DeleteSelectedDuplicatesAsync(DuplicateGroups.ToList(), moveToRecycleBin: true);
 
             await _auditRepository.InsertAsync(new AuditEntry
             {
@@ -376,17 +394,22 @@ public partial class FileIntelligenceViewModel : ObservableObject
                 Target = DuplicateScanPath,
                 DetailsJson = $"{{\"deleted\": {result.AffectedCount}}}",
                 RiskLevel = ActionRisk.Review,
-                IsUndoable = true,
-                Status = "Success"
+                IsUndoable = false, // Restored from the Recycle Bin, not from here
+                Status = result.Success ? "Success" : "Failed"
             });
-
-            // Re-scan
-            await ScanDuplicatesAsync();
         }
-        else
+        catch (Exception ex)
         {
-            DuplicateScanProgress = result.ErrorMessage ?? "Failed to delete files.";
+            result = ActionResult.Fail($"Delete failed: {ex.Message}");
         }
+        finally
+        {
+            IsDuplicateScanning = false;
+        }
+
+        // Refresh the list, but keep the outcome on screen.
+        if (result.Success) await ScanDuplicatesAsync();
+        DuplicateScanProgress = result.Message;
     }
 
     #endregion

@@ -67,7 +67,7 @@
                             <TextBlock Text="RECLAIMABLE DISK SPACE:" Style="{StaticResource CaptionTextBlockStyle}" Opacity="0.6" VerticalAlignment="Center"/>
                             <TextBlock Text="{x:Bind ViewModel.TotalJunkSizeFormatted, Mode=OneWay}" Style="{StaticResource SubtitleTextBlockStyle}" FontWeight="Bold" Foreground="{ThemeResource AccentTextFillColorPrimaryBrush}"/>
                         </StackPanel>
-                        <TextBlock Text="Only files older than 24 hours are removed. Locked in-use files are safely skipped without errors." Opacity="0.7" FontSize="12"/>
+                        <TextBlock Text="Temporary files older than 24 hours are deleted permanently. Files in use are skipped and reported." Opacity="0.7" FontSize="12"/>
                     </StackPanel>
 
                     <Button Grid.Column="1" Style="{StaticResource AccentButtonStyle}" VerticalAlignment="Center"
@@ -76,7 +76,7 @@
                             Command="{x:Bind ViewModel.CleanSelectedCommand}">
                         <StackPanel Orientation="Horizontal" Spacing="6">
                             <FontIcon Glyph="&#xE74D;" FontSize="14"/>
-                            <TextBlock Text="Safely Clean Selected"/>
+                            <TextBlock Text="Clean Selected..."/>
                         </StackPanel>
                     </Button>
                 </Grid>
