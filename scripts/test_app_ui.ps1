@@ -74,16 +74,20 @@ function Show-Row([string]$name) {
     $type = [System.Windows.Automation.ControlType]::CheckBox
     $screen = [System.Windows.Forms.Screen]::PrimaryScreen.WorkingArea
     $pattern = [System.Windows.Automation.ScrollPattern]::Pattern
-    # The page itself, and not the list in it, is the tallest thing that scrolls
+    # The page itself, and not the list in it, is the largest thing that scrolls. The menu is taller, but narrow
     $page = $window.FindAll($descendants, (New-Object System.Windows.Automation.PropertyCondition($uia::IsScrollPatternAvailableProperty, $true))) |
-        Where-Object { $_.GetCurrentPattern($pattern).Current.VerticallyScrollable } | Sort-Object { $_.Current.BoundingRectangle.Height } -Descending | Select-Object -First 1
+        Where-Object { $_.GetCurrentPattern($pattern).Current.VerticallyScrollable } | Sort-Object { $b = $_.Current.BoundingRectangle; if ($b.IsEmpty -or [double]::IsInfinity($b.Width)) { 0 } else { $b.Width * $b.Height } } -Descending | Select-Object -First 1
+    $seen = @()
     foreach ($percent in @(-1) + (0..25 | ForEach-Object { $_ * 4 })) {
         if ($percent -ge 0) { if ($null -eq $page) { break }; $page.GetCurrentPattern($pattern).SetScrollPercent(-1, $percent); Start-Sleep -Milliseconds 300 }
         $box = Find-Named $name $type
-        if ($null -eq $box) { continue }
+        if ($null -eq $box) { $seen += "${percent} percent: no box"; continue }
         $r = $box.Current.BoundingRectangle
         if (-not $r.IsEmpty -and -not [double]::IsInfinity($r.Top) -and $r.Height -gt 10 -and $r.Top -gt ($screen.Top + 120) -and $r.Bottom -lt ($screen.Bottom - 20)) { return $r }
+        $seen += "${percent} percent: $r"
     }
+    Write-Host "Screen $screen, page $($page.Current.ClassName) $($page.Current.BoundingRectangle)"
+    $seen | ForEach-Object { Write-Host $_ }
     Save-Screen "95 row not found"
     throw "The row '$name' could not be brought on the screen"
 }
