@@ -352,6 +352,7 @@ public class DuplicateDetector : IDuplicateDetector
                             continue;
                         }
 
+                        PathGuard.ThrowIfKept(item.FullPath);
                         if (moveToRecycleBin) _recycleBin.Recycle(item.FullPath);
                         else File.Delete(item.FullPath);
 
@@ -383,7 +384,7 @@ public class DuplicateDetector : IDuplicateDetector
     // Documents, Downloads and similar are protected from deletion themselves, but are fine to look inside.
     private static bool IsUserFolder(DirectoryInfo dir) => PathGuard.IsProtectedContainerOnly(dir.FullName);
 
-    private static bool ContentsMatch(string pathA, string pathB, CancellationToken cancellationToken)
+    internal static bool ContentsMatch(string pathA, string pathB, CancellationToken cancellationToken)
     {
         if (string.Equals(Path.GetFullPath(pathA), Path.GetFullPath(pathB), StringComparison.OrdinalIgnoreCase)) return false;
 

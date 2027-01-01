@@ -308,6 +308,7 @@ public class SystemCleaner : ISystemCleaner
             try
             {
                 if (Directory.EnumerateFileSystemEntries(folder).Any()) continue;
+                PathGuard.ThrowIfKept(folder);
                 PathGuard.DeleteEmptyDirectory(folder);
                 result.EmptyFoldersRemoved++;
             }
@@ -336,6 +337,7 @@ public class SystemCleaner : ISystemCleaner
 
     private static bool IsEligible(FileInfo file, JunkCategoryItem cat, DateTime threshold)
     {
+        if (PathGuard.IsKept(file.FullName)) return false;
         if (cat.FilePatterns.Count > 0 &&
             !cat.FilePatterns.Any(p => System.IO.Enumeration.FileSystemName.MatchesSimpleExpression(p, file.Name)))
         {

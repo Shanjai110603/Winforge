@@ -102,7 +102,9 @@ public class DeletionAdvisorTests : IDisposable
         Make("a/report.pdf", 3 * Mb);
         Make("a/report (1).pdf", 3 * Mb);
         Assert.Contains("extracted", (await Judge("a/photos.zip"))!.Reason);
-        Assert.Contains("second copy", (await Judge("a/report (1).pdf"))!.Reason);
+        var copy = (await Judge("a/report (1).pdf"))!;
+        Assert.Equal(DeletionVerdict.Safe, copy.Verdict);
+        Assert.EndsWith("report.pdf", copy.OriginalPath);
         Assert.Null(await Judge("a/report.pdf"));
     }
 
@@ -146,6 +148,108 @@ public class DeletionAdvisorTests : IDisposable
         Assert.Equal("node_modules", item.Name);
         Assert.Equal(DeletionVerdict.Safe, item.Verdict);
         Assert.True(item.CanRecycle);
+    }
+
+    [Fact]
+    public async Task SameSizeButDifferentContentsIsNotACopy()
+    {
+        Make("a/scan.pdf", 3 * Mb);
+        Make("a/scan (1).pdf", 3 * Mb, header: "different");
+        Assert.Null(await Judge("a/scan (1).pdf"));
+    }
+
+    [Fact]
+    public async Task CopyIsKeptWhenItsOriginalIsTickedOrChanged()
+    {
+        var original = Make("a/film.mkv", 200 * Mb, 400);
+        Make("a/film (1).mkv", 200 * Mb, 400);
+        var report = await Advisor.ScanAsync(_root);
+        foreach (var item in report.Items) item.IsSelected = true;
+        await Advisor.RecycleAsync(report.Items);
+        Assert.Equal(new[] { original }, _bin.Recycled);
+
+        _bin.Recycled.Clear();
+        report.Items.Single(i => i.FullPath == original).IsSelected = false;
+        using (var stream = File.OpenWrite(original)) stream.WriteByte(1);
+        Assert.False((await Advisor.RecycleAsync(report.Items)).Success);
+        Assert.Empty(_bin.Recycled);
+    }
+
+    [Fact]
+    public async Task AgeAndSizeCanBeChosen()
+    {
+        Make("a/clip.mkv", 60 * Mb, 200);
+        Assert.Empty((await Advisor.ScanAsync(_root)).Items);
+        var smaller = new DeletionAdvisorOptions { LargeFileBytes = 50 * Mb };
+        Assert.Equal(DeletionVerdict.Review, Assert.Single((await Advisor.ScanAsync(_root, smaller)).Items).Verdict);
+        Assert.Equal(DeletionVerdict.Keep, Assert.Single((await Advisor.ScanAsync(_root, smaller with { UnusedDays = 365 })).Items).Verdict);
+    }
+
+    [Fact]
+    public async Task AlwaysKeepIsRespectedByEveryTool()
+    {
+        var film = Make("keep/film.mkv", 200 * Mb, 400);
+        var copyA = Make("dup/a.bin", 5000);
+        var copyB = Make("dup/b.bin", 5000);
+        var junk = Make("junk/old.tmp", 100, 10);
+        Make("site/package.json", 10);
+        Make("site/node_modules/patched.js", 2 * (int)Mb);
+        var empty = Directory.CreateDirectory(Path.Combine(_root, "empty")).FullName;
+        var before = await Advisor.ScanAsync(_root);
+        foreach (var item in before.Items) item.IsSelected = item.CanRecycle;
+        Assert.Equal(2, before.Items.Count(i => i.IsSelected));
+
+        try
+        {
+            PathGuard.SetKeptPaths(new[]
+            {
+                Path.GetDirectoryName(film)!, copyA, Path.GetDirectoryName(junk)!, empty,
+                Path.Combine(_root, "site", "node_modules", "patched.js")
+            });
+
+            Assert.Empty((await Advisor.ScanAsync(_root)).Items);
+            Assert.False((await Advisor.RecycleAsync(before.Items)).Success);
+
+            var detector = new WinForge.Core.Files.DuplicateDetector(_bin);
+            var group = new WinForge.Core.Files.DuplicateGroup
+            {
+                Items = { new() { FullPath = copyA, IsSelectedForRemoval = true }, new() { FullPath = copyB } }
+            };
+            Assert.False((await detector.DeleteSelectedDuplicatesAsync(new[] { group })).Success);
+
+            await new WinForge.Core.Maintenance.SystemCleaner(null, _bin).CleanJunkAsync(
+                new[] { new WinForge.Core.Maintenance.JunkCategoryItem { Name = "Test", TargetPaths = new() { Path.GetDirectoryName(junk)! } } });
+            Assert.True(File.Exists(junk));
+
+            Assert.DoesNotContain((await new EmptyFolderFinder().FindEmptyFoldersAsync(_root)).EmptyFolders, f => f.FullPath == empty);
+            Assert.False((await new EmptyFolderFinder().DeleteEmptyFoldersAsync(new[] { empty })).Success);
+            Assert.Empty((await new StorageAnalyzer(_bin).AnalyzeDirectoryAsync(_root)).DeveloperJunkFolders);
+            Assert.Empty(_bin.Recycled);
+        }
+        finally
+        {
+            PathGuard.SetKeptPaths(Array.Empty<string>());
+        }
+    }
+
+    private sealed class RealLocations : DeletionAdvisor
+    {
+        public IReadOnlyList<string> Reasons => GetKnownLocations().Select(k => k.Reason).ToList();
+    }
+
+    [Fact]
+    public void EveryKnownLocationHasAnExplanation()
+    {
+        var reasons = new RealLocations().Reasons;
+        Assert.NotEmpty(reasons);
+        Assert.All(reasons, r => Assert.True(r.Length > 20));
+    }
+
+    [Fact]
+    public void SummarySaysWhenAccessIsNotRecorded()
+    {
+        Assert.Contains("not recording", new DeletionAdviceReport { AccessIsRecorded = false }.Summary);
+        Assert.DoesNotContain("not recording", new DeletionAdviceReport().Summary);
     }
 
     [Fact]

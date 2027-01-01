@@ -234,6 +234,7 @@ public class AppManagerService : IAppManagerService
                     }
                     else if (item.Type == LeftoverType.Directory && IsRemovableLeftover(item.Path, installed))
                     {
+                        PathGuard.ThrowIfKept(item.Path);
                         _recycleBin.Recycle(item.Path);
                         recycled++;
                     }

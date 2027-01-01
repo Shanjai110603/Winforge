@@ -42,14 +42,13 @@ Found by reading the code. Nothing here has been measured on a user's PC.
 
 Done when the total plus the "could not read" note explains the used space Windows reports, and a scan of C: can be stopped.
 
-## Phase 2: find hidden and unused files
+## Phase 2: find hidden and unused files (done)
 
-First version done in "What can I delete?". Still to do:
-
-- Choose the age (6, 12 or 24 months) and minimum size; today they are fixed at 180 days and 100 MB.
-- Say when Windows is not recording file access, which makes "last used" less reliable.
-- Let the user mark a file or folder as "always keep".
-- Confirm probable second copies by comparing their contents.
+- Mark each item Safe to delete, Check first or Keep, with the reason (3, 5, 6).
+- Choose the age (6, 12 or 24 months) and what counts as large (50 MB to 1000 MB).
+- Say when Windows is not recording when files are opened, which makes "last used" less reliable.
+- "Always keep" list that every deletion tool respects, not only this one.
+- Compare probable second copies byte by byte, and again right before removing one.
 
 Done when tests cover each known location, and no file under Windows, Program Files or AppData can be removed from the list.
 

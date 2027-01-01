@@ -92,6 +92,35 @@ public static class PathGuard
         }
     }
 
+    private static volatile IReadOnlyList<string> _keptPaths = Array.Empty<string>();
+
+    /// <summary>Sets the files and folders the user chose to always keep. Every deletion tool respects them.</summary>
+    public static void SetKeptPaths(IEnumerable<string> paths) => _keptPaths = paths.Select(Normalize).ToList();
+
+    /// <summary>True when the path is on the user's "always keep" list, or inside a folder on it.</summary>
+    public static bool IsKept(string path)
+    {
+        var kept = _keptPaths;
+        if (kept.Count == 0) return false;
+        var full = Normalize(path);
+        return kept.Any(k => IsSameOrUnder(full, k));
+    }
+
+    /// <summary>True when deleting the path would delete something the user chose to always keep.</summary>
+    public static bool HoldsKept(string path)
+    {
+        var kept = _keptPaths;
+        if (kept.Count == 0) return false;
+        var full = Normalize(path);
+        return kept.Any(k => IsSameOrUnder(full, k) || IsUnder(k, full));
+    }
+
+    /// <summary>Call right before deleting.</summary>
+    public static void ThrowIfKept(string path)
+    {
+        if (HoldsKept(path)) throw new IOException($"'{path}' is, or contains, something on your Always keep list.");
+    }
+
     public static bool IsSameOrUnder(string path, string parent) =>
         string.Equals(Trim(path), Trim(parent), Cmp) || IsUnder(path, parent);
 

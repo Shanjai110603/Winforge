@@ -140,6 +140,20 @@
                                 IsEnabled="{x:Bind Advisor.HasItems, Mode=OneWay}"/>
                     </StackPanel>
 
+                    <StackPanel Orientation="Horizontal" Spacing="12">
+                        <ComboBox Header="Suggest large files unused for" MinWidth="200" SelectedIndex="{x:Bind Advisor.AgeIndex, Mode=TwoWay}">
+                            <ComboBoxItem Content="6 months"/>
+                            <ComboBoxItem Content="12 months"/>
+                            <ComboBoxItem Content="24 months"/>
+                        </ComboBox>
+                        <ComboBox Header="Large means at least" MinWidth="160" SelectedIndex="{x:Bind Advisor.SizeIndex, Mode=TwoWay}">
+                            <ComboBoxItem Content="50 MB"/>
+                            <ComboBoxItem Content="100 MB"/>
+                            <ComboBoxItem Content="500 MB"/>
+                            <ComboBoxItem Content="1000 MB"/>
+                        </ComboBox>
+                    </StackPanel>
+
                     <ProgressBar IsIndeterminate="{x:Bind Advisor.IsBusy, Mode=OneWay}" Visibility="{x:Bind Advisor.IsBusy, Mode=OneWay}"/>
 
                     <ListView ItemsSource="{x:Bind Advisor.Items, Mode=OneWay}" SelectionMode="None" MaxHeight="480"
@@ -153,6 +167,7 @@
                                         <ColumnDefinition Width="*"/>
                                         <ColumnDefinition Width="80"/>
                                         <ColumnDefinition Width="Auto"/>
+                                        <ColumnDefinition Width="Auto"/>
                                     </Grid.ColumnDefinitions>
                                     <CheckBox Grid.Column="0" MinWidth="0" IsEnabled="{x:Bind CanRecycle}"
                                               AutomationProperties.Name="{x:Bind Name}"
@@ -165,10 +180,31 @@
                                     </StackPanel>
                                     <TextBlock Grid.Column="3" Text="{x:Bind FormattedSize}" FontWeight="Bold" VerticalAlignment="Center" HorizontalAlignment="Right"/>
                                     <Button Grid.Column="4" Content="Show" Tag="{x:Bind FullPath}" Click="OpenLocation_Click" VerticalAlignment="Center"/>
+                                    <Button Grid.Column="5" Content="Always keep" Tag="{x:Bind FullPath}" Click="AlwaysKeep_Click" VerticalAlignment="Center"/>
                                 </Grid>
                             </DataTemplate>
                         </ListView.ItemTemplate>
                     </ListView>
+
+                    <Expander Header="{x:Bind Advisor.KeptHeader, Mode=OneWay}" HorizontalAlignment="Stretch" HorizontalContentAlignment="Stretch">
+                        <StackPanel Spacing="8">
+                            <TextBlock Text="No WinForge tool deletes these. Add one with the Always keep button in the list above." TextWrapping="Wrap" FontSize="12" Opacity="0.7"/>
+                            <ListView ItemsSource="{x:Bind Advisor.KeptPaths, Mode=OneWay}" SelectionMode="None" MaxHeight="220">
+                                <ListView.ItemTemplate>
+                                    <DataTemplate x:DataType="x:String">
+                                        <Grid ColumnSpacing="12" Padding="4">
+                                            <Grid.ColumnDefinitions>
+                                                <ColumnDefinition Width="*"/>
+                                                <ColumnDefinition Width="Auto"/>
+                                            </Grid.ColumnDefinitions>
+                                            <TextBlock Text="{x:Bind}" VerticalAlignment="Center" TextTrimming="CharacterEllipsis"/>
+                                            <Button Grid.Column="1" Content="Remove from list" Tag="{x:Bind}" Click="StopKeeping_Click"/>
+                                        </Grid>
+                                    </DataTemplate>
+                                </ListView.ItemTemplate>
+                            </ListView>
+                        </StackPanel>
+                    </Expander>
                 </StackPanel>
             </Border>
 

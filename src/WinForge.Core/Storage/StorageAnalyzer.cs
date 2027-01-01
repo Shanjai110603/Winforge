@@ -251,7 +251,7 @@ public class StorageAnalyzer : IStorageAnalyzer
     public static bool IsRebuildableFolder(DirectoryInfo dir)
     {
         var parent = dir.Parent;
-        if (parent == null || PathGuard.IsLink(dir) || PathGuard.IsProtected(dir.FullName)) return false;
+        if (parent == null || PathGuard.IsLink(dir) || PathGuard.IsProtected(dir.FullName) || PathGuard.HoldsKept(dir.FullName)) return false;
 
         // Tools keep installed packages in dot folders (.vscode, .nvm): those are not projects.
         for (var p = parent; p != null; p = p.Parent)
@@ -570,6 +570,7 @@ public class StorageAnalyzer : IStorageAnalyzer
                         throw new IOException($"'{item.FullPath}' no longer looks like a build folder.");
                     }
 
+                    PathGuard.ThrowIfKept(item.FullPath);
                     _recycleBin.Recycle(item.FullPath);
                     cleanedCount++;
                     bytesFreed += item.SizeBytes;

@@ -1,6 +1,8 @@
 using System.ComponentModel;
 using System.Text.RegularExpressions;
 using WinForge.Common.Models;
+using Microsoft.Win32;
+using WinForge.Core.Files;
 using WinForge.Core.Safety;
 
 namespace WinForge.Core.Storage;
@@ -18,6 +20,9 @@ public enum DeletionVerdict
 public class DeletionAdvice : INotifyPropertyChanged
 {
     private bool _isSelected;
+
+    /// <summary>For a confirmed second copy: the identical file that must stay.</summary>
+    public string? OriginalPath { get; init; }
 
     public event PropertyChangedEventHandler? PropertyChanged;
 
@@ -67,8 +72,18 @@ public class DeletionAdvice : INotifyPropertyChanged
     }
 }
 
+public record DeletionAdvisorOptions
+{
+    /// <summary>How long a large file must be unused before it is suggested.</summary>
+    public int UnusedDays { get; init; } = 180;
+    public long LargeFileBytes { get; init; } = 100L * 1024 * 1024;
+}
+
 public class DeletionAdviceReport
 {
+    /// <summary>False when Windows is set not to record when files are opened. Null if unknown.</summary>
+    public bool? AccessIsRecorded { get; init; }
+
     /// <summary>Safe items first, then Review, then Keep; largest first within each.</summary>
     public IReadOnlyList<DeletionAdvice> Items { get; init; } = Array.Empty<DeletionAdvice>();
     public long SafeBytes { get; init; }
@@ -85,6 +100,8 @@ public class DeletionAdviceReport
                        $"Check first: {DeletionAdvisor.FormatBytes(ReviewBytes)}.";
             if (ItemsNotShown > 0) text += $" {ItemsNotShown:N0} smaller items are not listed.";
             if (UnreadableFolders > 0) text += $" {UnreadableFolders:N0} folders could not be read.";
+            if (AccessIsRecorded == false)
+                text += " Windows is not recording when files are opened on this PC, so \"last used\" means last created or changed.";
             return text;
         }
     }
@@ -92,7 +109,7 @@ public class DeletionAdviceReport
 
 public interface IDeletionAdvisor
 {
-    Task<DeletionAdviceReport> ScanAsync(string rootPath, IProgress<string>? progress = null, CancellationToken cancellationToken = default);
+    Task<DeletionAdviceReport> ScanAsync(string rootPath, DeletionAdvisorOptions? options = null, IProgress<string>? progress = null, CancellationToken cancellationToken = default);
     Task<ActionResult> RecycleAsync(IReadOnlyList<DeletionAdvice> items, CancellationToken cancellationToken = default);
 }
 
@@ -102,9 +119,7 @@ public interface IDeletionAdvisor
 /// </summary>
 public class DeletionAdvisor : IDeletionAdvisor
 {
-    public const long LargeFileBytes = 100L * 1024 * 1024;
     private const long MinimumBytes = 1024 * 1024;
-    private const int UnusedDays = 180;
     private const int StaleDownloadDays = 30;
     private const int MaxSuggestions = 1000;
     private const int MaxKept = 50;
@@ -171,17 +186,17 @@ public class DeletionAdvisor : IDeletionAdvisor
         return list.Where(k => Path.IsPathFullyQualified(k.Path)).ToList();
     }
 
-    public Task<DeletionAdviceReport> ScanAsync(string rootPath, IProgress<string>? progress = null, CancellationToken cancellationToken = default)
+    public Task<DeletionAdviceReport> ScanAsync(string rootPath, DeletionAdvisorOptions? options = null, IProgress<string>? progress = null, CancellationToken cancellationToken = default)
     {
         if (string.IsNullOrWhiteSpace(rootPath) || !Directory.Exists(rootPath))
         {
             throw new DirectoryNotFoundException($"'{rootPath}' does not exist.");
         }
 
-        return Task.Run(() => Scan(new DirectoryInfo(PathGuard.Normalize(rootPath) + Path.DirectorySeparatorChar), progress, cancellationToken), cancellationToken);
+        return Task.Run(() => Scan(new DirectoryInfo(PathGuard.Normalize(rootPath) + Path.DirectorySeparatorChar), options ?? new(), progress, cancellationToken), cancellationToken);
     }
 
-    private DeletionAdviceReport Scan(DirectoryInfo root, IProgress<string>? progress, CancellationToken ct)
+    private DeletionAdviceReport Scan(DirectoryInfo root, DeletionAdvisorOptions options, IProgress<string>? progress, CancellationToken ct)
     {
         var found = new List<DeletionAdvice>();
         int filesChecked = 0;
@@ -191,6 +206,8 @@ public class DeletionAdvisor : IDeletionAdvisor
         var known = GetKnownLocations()
             .Where(k => PathGuard.IsSameOrUnder(k.Path, root.FullName))
             .ToList();
+        var knownPaths = known.Select(k => k.Path).ToHashSet(StringComparer.OrdinalIgnoreCase);
+        known.RemoveAll(k => PathGuard.IsKept(k.Path));
         foreach (var location in known)
         {
             ct.ThrowIfCancellationRequested();
@@ -208,8 +225,6 @@ public class DeletionAdvisor : IDeletionAdvisor
                 Reason = location.Reason
             });
         }
-        var knownPaths = known.Select(k => k.Path).ToHashSet(StringComparer.OrdinalIgnoreCase);
-
         var pending = new Stack<(DirectoryInfo Dir, bool InProgram, bool Hidden)>();
         pending.Push((root, false, false));
         while (pending.Count > 0)
@@ -242,8 +257,8 @@ public class DeletionAdvisor : IDeletionAdvisor
                 filesChecked++;
                 try
                 {
-                    if (PathGuard.IsLink(file) || PathGuard.IsCloudOnly(file) || file.Length < MinimumBytes) continue;
-                    if (Evaluate(file, files, folders, inProgram, inDownloads, hidden, now) is { } advice) found.Add(advice);
+                    if (PathGuard.IsLink(file) || PathGuard.IsCloudOnly(file) || file.Length < MinimumBytes || PathGuard.IsKept(file.FullName)) continue;
+                    if (Evaluate(file, files, folders, inProgram, inDownloads, hidden, now, options, ct) is { } advice) found.Add(advice);
                 }
                 catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
                 {
@@ -253,7 +268,7 @@ public class DeletionAdvisor : IDeletionAdvisor
 
             foreach (var folder in folders)
             {
-                if (PathGuard.IsLink(folder) || knownPaths.Contains(folder.FullName)) continue;
+                if (PathGuard.IsLink(folder) || knownPaths.Contains(folder.FullName) || PathGuard.IsKept(folder.FullName)) continue;
                 bool folderHidden = hidden || folder.Attributes.HasFlag(FileAttributes.Hidden);
 
                 if (StorageAnalyzer.IsRebuildableFolder(folder))
@@ -293,6 +308,7 @@ public class DeletionAdvisor : IDeletionAdvisor
             SafeBytes = suggestions.Where(f => f.Verdict == DeletionVerdict.Safe).Sum(f => f.SizeBytes),
             ReviewBytes = suggestions.Where(f => f.Verdict == DeletionVerdict.Review).Sum(f => f.SizeBytes),
             FilesChecked = filesChecked,
+            AccessIsRecorded = IsAccessRecorded(),
             UnreadableFolders = unreadable,
             ItemsNotShown = Math.Max(0, suggestions.Count - MaxSuggestions)
         };
@@ -313,7 +329,7 @@ public class DeletionAdvisor : IDeletionAdvisor
     /// <summary>Applies the rules in order, most protective first. Null means there is nothing to say.</summary>
     private static DeletionAdvice? Evaluate(
         FileInfo file, List<FileInfo> siblings, List<DirectoryInfo> folders,
-        bool inProgram, bool inDownloads, bool hidden, DateTime now)
+        bool inProgram, bool inDownloads, bool hidden, DateTime now, DeletionAdvisorOptions options, CancellationToken ct)
     {
         var size = file.Length;
         var extension = file.Extension;
@@ -321,7 +337,7 @@ public class DeletionAdvisor : IDeletionAdvisor
         // Windows does not always record opening a file, so use the newest date available.
         var lastUsed = new[] { file.CreationTimeUtc, file.LastWriteTimeUtc, file.LastAccessTimeUtc }.Max();
         var unusedDays = (now - lastUsed).TotalDays;
-        bool isLarge = size >= LargeFileBytes;
+        bool isLarge = size >= options.LargeFileBytes;
 
         if (file.Name.Equals("hiberfil.sys", StringComparison.OrdinalIgnoreCase))
             return Advice(DeletionVerdict.Review, "Used by hibernation and Fast Startup. To free it, run as administrator: powercfg /h off", canRecycle: false);
@@ -345,17 +361,26 @@ public class DeletionAdvisor : IDeletionAdvisor
             folders.Any(f => f.Name.Equals(baseName, StringComparison.OrdinalIgnoreCase) && HasContent(f)))
             return Advice(DeletionVerdict.Review, $"Looks already extracted: the folder \"{baseName}\" is beside it.");
         if (NumberedCopy.Match(baseName) is { Success: true } match &&
-            siblings.Any(s => s.Length == size && s.Name.Equals(match.Groups["name"].Value + extension, StringComparison.OrdinalIgnoreCase)))
-            return Advice(DeletionVerdict.Review, $"Same size as \"{match.Groups["name"].Value}{extension}\" beside it, so probably a second copy. The duplicate finder can confirm it.");
+            siblings.FirstOrDefault(s => s.Name.Equals(match.Groups["name"].Value + extension, StringComparison.OrdinalIgnoreCase)) is { } original &&
+            original.Length == size)
+        {
+            switch (SameContents(original, file, ct))
+            {
+                case true:
+                    return Advice(DeletionVerdict.Safe, $"Identical to \"{original.Name}\" beside it, which stays. Every byte was compared.", originalPath: original.FullName);
+                case null:
+                    return Advice(DeletionVerdict.Review, $"Same size as \"{original.Name}\" beside it, but one of them could not be opened to compare.");
+            }
+        }
         if (inDownloads && InstallerExtensions.Contains(extension) && unusedDays >= StaleDownloadDays)
             return Advice(DeletionVerdict.Review, "An installer or disc image in Downloads. Usually not needed once installed, if you can download it again.");
 
         if (!isLarge) return null;
-        return unusedDays >= UnusedDays
+        return unusedDays >= options.UnusedDays
             ? Advice(DeletionVerdict.Review, $"Large, and no sign of use for {(int)unusedDays} days. Keep it if it is your only copy.")
             : Advice(DeletionVerdict.Keep, "Large, but used recently.");
 
-        DeletionAdvice Advice(DeletionVerdict verdict, string reason, bool canRecycle = true) => new()
+        DeletionAdvice Advice(DeletionVerdict verdict, string reason, bool canRecycle = true, string? originalPath = null) => new()
         {
             FullPath = file.FullName,
             Name = file.Name,
@@ -365,8 +390,30 @@ public class DeletionAdvisor : IDeletionAdvisor
             ModifiedUtc = file.LastWriteTimeUtc,
             Verdict = verdict,
             Reason = reason,
+            OriginalPath = originalPath,
             CanRecycle = canRecycle && verdict != DeletionVerdict.Keep
         };
+    }
+
+    private static bool? SameContents(FileInfo a, FileInfo b, CancellationToken ct)
+    {
+        try { return !PathGuard.IsCloudOnly(a) && DuplicateDetector.ContentsMatch(a.FullName, b.FullName, ct); }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { return null; }
+    }
+
+    private static bool? IsAccessRecorded()
+    {
+        if (!OperatingSystem.IsWindows()) return null;
+        try
+        {
+            using var key = Registry.LocalMachine.OpenSubKey(@"SYSTEM\CurrentControlSet\Control\FileSystem");
+            // The lowest bit means disabled; the others say who decided.
+            return key?.GetValue("NtfsDisableLastAccessUpdate") is int value ? (value & 1) == 0 : null;
+        }
+        catch (Exception ex) when (ex is System.Security.SecurityException or IOException or UnauthorizedAccessException)
+        {
+            return null;
+        }
     }
 
     private static bool HasContent(DirectoryInfo dir)
@@ -391,13 +438,18 @@ public class DeletionAdvisor : IDeletionAdvisor
         int failed = 0;
         string? firstError = null;
 
+        var selected = items.Where(i => i.IsSelected).ToList();
+        var selectedPaths = selected.Select(i => i.FullPath).ToHashSet(StringComparer.OrdinalIgnoreCase);
+
         await Task.Run(() =>
         {
-            foreach (var item in items.Where(i => i.IsSelected))
+            foreach (var item in selected)
             {
                 if (cancellationToken.IsCancellationRequested) break;
                 try
                 {
+                    if (item.OriginalPath != null && selectedPaths.Contains(item.OriginalPath))
+                        throw new IOException($"'{item.FullPath}' was kept because its original was also ticked.");
                     EnsureStillValid(item);
                     _recycleBin.Recycle(item.FullPath);
                     recycled++;
@@ -422,6 +474,7 @@ public class DeletionAdvisor : IDeletionAdvisor
     {
         if (!item.CanRecycle || item.Verdict == DeletionVerdict.Keep || PathGuard.IsProtected(item.FullPath))
             throw new IOException($"'{item.FullPath}' must not be deleted here.");
+        PathGuard.ThrowIfKept(item.FullPath);
 
         if (item.IsFolder)
         {
@@ -433,6 +486,8 @@ public class DeletionAdvisor : IDeletionAdvisor
         var file = new FileInfo(item.FullPath);
         if (!file.Exists || PathGuard.IsLink(file) || file.Length != item.SizeBytes || file.LastWriteTimeUtc != item.ModifiedUtc)
             throw new IOException($"'{item.FullPath}' changed since the scan.");
+        if (item.OriginalPath != null && !(File.Exists(item.OriginalPath) && DuplicateDetector.ContentsMatch(item.OriginalPath, item.FullPath, CancellationToken.None)))
+            throw new IOException($"'{item.FullPath}' was kept because its original is gone or changed.");
     }
 
     internal static string FormatBytes(long bytes)

@@ -66,6 +66,7 @@ public partial class App : Application
         var services = new ServiceCollection();
         ConfigureServices(services);
         Services = services.BuildServiceProvider();
+        WinForge.Core.Safety.PathGuard.SetKeptPaths(Services.GetRequiredService<ISettingsManager>().Storage.AlwaysKeep);
     }
 
     private static void ConfigureServices(IServiceCollection services)

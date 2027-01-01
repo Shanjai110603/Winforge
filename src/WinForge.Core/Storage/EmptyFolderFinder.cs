@@ -59,7 +59,7 @@ public class EmptyFolderFinder : IEmptyFolderFinder
         cancellationToken.ThrowIfCancellationRequested();
 
         // Links are items in their own right, and hidden or system folders are there for a reason.
-        if (!isRoot && (PathGuard.IsLink(dir) || (dir.Attributes & (FileAttributes.Hidden | FileAttributes.System)) != 0))
+        if (!isRoot && (PathGuard.IsLink(dir) || PathGuard.IsKept(dir.FullName) || (dir.Attributes & (FileAttributes.Hidden | FileAttributes.System)) != 0))
         {
             return false;
         }
@@ -148,6 +148,7 @@ public class EmptyFolderFinder : IEmptyFolderFinder
                     }
                     else
                     {
+                        PathGuard.ThrowIfKept(path);
                         PathGuard.DeleteEmptyDirectory(path);
                         deletedCount++;
                     }
