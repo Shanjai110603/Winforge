@@ -16,6 +16,9 @@ public enum DeletionVerdict
     Keep
 }
 
+/// <summary>Where the space of something is freed that must not simply be deleted.</summary>
+public enum CleanupPlace { None, Maintenance, MoreWays, WindowsSettings }
+
 /// <summary>One recommendation, always with the reason behind it.</summary>
 public class DeletionAdvice : INotifyPropertyChanged
 {
@@ -38,6 +41,18 @@ public class DeletionAdvice : INotifyPropertyChanged
 
     /// <summary>False when the space must be freed another way, which <see cref="Reason"/> then explains.</summary>
     public bool CanRecycle { get; init; }
+    public CleanupPlace Place { get; init; }
+
+    public string ActionText => CanRecycle ? "Delete" : Place switch
+    {
+        CleanupPlace.Maintenance => "Clean up...",
+        CleanupPlace.MoreWays => "Free up...",
+        CleanupPlace.WindowsSettings => "Windows cleanup",
+        _ => string.Empty
+    };
+    public bool HasReason => Reason.Length > 0;
+    public bool HasAction => ActionText.Length > 0;
+    public string ActionLabel => $"{ActionText} {Name}";
 
     public bool IsSelected
     {
@@ -124,7 +139,7 @@ public class DeletionAdvisor : IDeletionAdvisor
     private const int MaxSuggestions = 1000;
     private const int MaxKept = 50;
 
-    protected record KnownLocation(string Path, string Name, DeletionVerdict Verdict, string Reason);
+    protected record KnownLocation(string Path, string Name, DeletionVerdict Verdict, string Reason, CleanupPlace Place = CleanupPlace.None);
 
     private static readonly HashSet<string> IrreplaceableExtensions = new(StringComparer.OrdinalIgnoreCase)
     {
@@ -161,16 +176,16 @@ public class DeletionAdvisor : IDeletionAdvisor
 
         var list = new List<KnownLocation>
         {
-            new(Path.Combine(drive, "Windows.old"), "Previous Windows version", DeletionVerdict.Review, "Only needed to go back to the previous Windows version, and it may still hold old personal files. " + windowsCleanup),
-            new(Path.Combine(drive, "$WINDOWS.~BT"), "Windows upgrade files", DeletionVerdict.Review, "Left over from a Windows upgrade. " + windowsCleanup),
-            new(Path.Combine(windows, "MEMORY.DMP"), "Windows crash dump", DeletionVerdict.Safe, "Only useful for investigating a past crash. Remove it with Disk Cleanup as administrator."),
-            new(Path.Combine(windows, "SoftwareDistribution", "Download"), "Windows Update downloads", DeletionVerdict.Safe, "Windows downloads these again if needed. " + windowsCleanup),
+            new(Path.Combine(drive, "Windows.old"), "Previous Windows version", DeletionVerdict.Review, "Only needed to go back to the previous Windows version, and it may still hold old personal files. " + windowsCleanup, CleanupPlace.WindowsSettings),
+            new(Path.Combine(drive, "$WINDOWS.~BT"), "Windows upgrade files", DeletionVerdict.Review, "Left over from a Windows upgrade. " + windowsCleanup, CleanupPlace.WindowsSettings),
+            new(Path.Combine(windows, "MEMORY.DMP"), "Windows crash dump", DeletionVerdict.Safe, "Only useful for investigating a past crash. Remove it with Disk Cleanup as administrator.", CleanupPlace.WindowsSettings),
+            new(Path.Combine(windows, "SoftwareDistribution", "Download"), "Windows Update downloads", DeletionVerdict.Safe, "Windows downloads these again if needed. " + windowsCleanup, CleanupPlace.WindowsSettings),
             new(Path.Combine(windows, "Installer"), "Windows Installer cache", DeletionVerdict.Keep, "Needed to update and uninstall your programs. Deleting it breaks them."),
             new(Path.Combine(common, "Package Cache"), "Program installer cache", DeletionVerdict.Keep, "Needed to repair and uninstall your programs."),
-            new(Path.Combine(local, "CrashDumps"), "App crash dumps", DeletionVerdict.Safe, "Only useful for investigating past crashes. Clean it on the System Maintenance page."),
-            new(Path.Combine(local, "npm-cache"), "npm cache", DeletionVerdict.Safe, "Downloads again when needed. Clean it under \"More ways to free space\" on this page."),
-            new(Path.Combine(local, "pip", "Cache"), "pip cache", DeletionVerdict.Safe, "Downloads again when needed. Clean it under \"More ways to free space\" on this page."),
-            new(Path.Combine(user, ".nuget", "packages"), "NuGet packages", DeletionVerdict.Safe, "Downloads again when needed. Clean it under \"More ways to free space\" on this page."),
+            new(Path.Combine(local, "CrashDumps"), "App crash dumps", DeletionVerdict.Safe, "Only useful for investigating past crashes. Clean it on the System Maintenance page.", CleanupPlace.Maintenance),
+            new(Path.Combine(local, "npm-cache"), "npm cache", DeletionVerdict.Safe, "Downloads again when needed. Clean it under \"More ways to free space\" on this page.", CleanupPlace.MoreWays),
+            new(Path.Combine(local, "pip", "Cache"), "pip cache", DeletionVerdict.Safe, "Downloads again when needed. Clean it under \"More ways to free space\" on this page.", CleanupPlace.MoreWays),
+            new(Path.Combine(user, ".nuget", "packages"), "NuGet packages", DeletionVerdict.Safe, "Downloads again when needed. Clean it under \"More ways to free space\" on this page.", CleanupPlace.MoreWays),
             new(Path.Combine(user, ".gradle", "caches"), "Gradle cache", DeletionVerdict.Safe, "Downloads again on the next build. Close Android Studio, then delete this folder."),
             new(Path.Combine(user, ".android", "avd"), "Android emulators", DeletionVerdict.Review, "Each virtual device holds its own apps and data. Remove unused ones in Android Studio."),
             new(Path.Combine(user, ".ollama", "models"), "Ollama AI models", DeletionVerdict.Review, "Can be downloaded again. Run: ollama list, then ollama rm <model>"),
@@ -181,7 +196,7 @@ public class DeletionAdvisor : IDeletionAdvisor
         };
         if (PathGuard.SafeTempRoot is { } temp)
         {
-            list.Add(new(temp, "Temporary files", DeletionVerdict.Safe, "Leftovers from programs. Clean it on the System Maintenance page, which skips recent files."));
+            list.Add(new(temp, "Temporary files", DeletionVerdict.Safe, "Leftovers from programs. Clean it on the System Maintenance page, which skips recent files.", CleanupPlace.Maintenance));
         }
         return list.Where(k => Path.IsPathFullyQualified(k.Path)).ToList();
     }
@@ -222,7 +237,8 @@ public class DeletionAdvisor : IDeletionAdvisor
                 SizeBytes = size,
                 IsFolder = true,
                 Verdict = location.Verdict,
-                Reason = location.Reason
+                Reason = location.Reason,
+                Place = location.Place
             });
         }
         var pending = new Stack<(DirectoryInfo Dir, bool InProgram, bool Hidden)>();
@@ -342,7 +358,7 @@ public class DeletionAdvisor : IDeletionAdvisor
         bool isLarge = size >= options.LargeFileBytes;
 
         if (file.Name.Equals("hiberfil.sys", StringComparison.OrdinalIgnoreCase))
-            return Advice(DeletionVerdict.Review, "Used by hibernation and Fast Startup. Free it under \"More ways to free space\" on this page.", canRecycle: false);
+            return Advice(DeletionVerdict.Review, "Used by hibernation and Fast Startup. Free it under \"More ways to free space\" on this page.", canRecycle: false, place: CleanupPlace.MoreWays);
         if (file.Attributes.HasFlag(FileAttributes.System))
             return isLarge ? Advice(DeletionVerdict.Keep, "Windows system file.") : null;
         if (IrreplaceableExtensions.Contains(extension) || file.Name.Equals("wallet.dat", StringComparison.OrdinalIgnoreCase))
@@ -382,7 +398,7 @@ public class DeletionAdvisor : IDeletionAdvisor
             ? Advice(DeletionVerdict.Review, $"Large, and no sign of use for {(int)unusedDays} days. Keep it if it is your only copy.")
             : Advice(DeletionVerdict.Keep, "Large, but used recently.");
 
-        DeletionAdvice Advice(DeletionVerdict verdict, string reason, bool canRecycle = true, string? originalPath = null) => new()
+        DeletionAdvice Advice(DeletionVerdict verdict, string reason, bool canRecycle = true, string? originalPath = null, CleanupPlace place = CleanupPlace.None) => new()
         {
             FullPath = file.FullName,
             Name = file.Name,
@@ -393,8 +409,58 @@ public class DeletionAdvisor : IDeletionAdvisor
             Verdict = verdict,
             Reason = reason,
             OriginalPath = originalPath,
+            Place = place,
             CanRecycle = canRecycle && verdict != DeletionVerdict.Keep
         };
+    }
+
+    /// <summary>
+    /// For the plain list of largest files. Whether one is still needed only the user knows, but
+    /// files that Windows or a program needs cannot be deleted from there.
+    /// </summary>
+    public static DeletionAdvice DescribeLargeFile(StorageFileItem item)
+    {
+        var file = new FileInfo(item.FullPath);
+        string? blocked;
+        long size = item.SizeBytes;
+        var modified = item.ModifiedAt;
+        try
+        {
+            size = file.Length;
+            modified = file.LastWriteTimeUtc;
+            blocked = PathGuard.IsKept(item.FullPath) ? "On your Always keep list."
+                : file.Attributes.HasFlag(FileAttributes.System) || PathGuard.IsProtected(item.FullPath) ? "Belongs to Windows or a program."
+                : IsInProgram(file) ? "Part of a program. To free this space, uninstall the program."
+                : IrreplaceableExtensions.Contains(file.Extension) ? "May hold passwords, keys, mail or a database that cannot be recreated."
+                : VirtualDiskExtensions.Contains(file.Extension) ? "The disk of a virtual machine. Remove it in your virtual machine app."
+                : null;
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            blocked = "Could not be opened without administrator rights.";
+        }
+
+        return new DeletionAdvice
+        {
+            FullPath = item.FullPath,
+            Name = item.FileName,
+            SizeBytes = size,
+            ModifiedUtc = modified,
+            Verdict = blocked == null ? DeletionVerdict.Review : DeletionVerdict.Keep,
+            Reason = blocked ?? string.Empty,
+            CanRecycle = blocked == null
+        };
+    }
+
+    private static bool IsInProgram(FileInfo file)
+    {
+        var downloads = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), "Downloads");
+        for (var folder = file.Directory; folder != null && !IsRoot(folder); folder = folder.Parent)
+        {
+            if (PathGuard.IsProtectedContainerOnly(folder.FullName) || PathGuard.IsSameOrUnder(folder.FullName, downloads)) return false;
+            if (folder.EnumerateFiles("*.dll").Any()) return true;
+        }
+        return false;
     }
 
     private static bool? SameContents(FileInfo a, FileInfo b, CancellationToken ct)

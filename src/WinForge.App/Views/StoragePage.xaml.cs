@@ -3,6 +3,7 @@ using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
 using Windows.Storage.Pickers;
 using WinForge.App.ViewModels;
+using WinForge.Core.Storage;
 
 namespace WinForge.App.Views;
 
@@ -42,7 +43,57 @@ public sealed partial class StoragePage : Page
 
     private void OpenLocation_Click(object sender, RoutedEventArgs e)
     {
-        if (sender is Button { Tag: string path }) Advisor.OpenLocation(path);
+        if (sender is FrameworkElement { Tag: string path }) Advisor.OpenLocation(path);
+    }
+
+    // A click anywhere on a row ticks it. Shift also ticks everything since the last click.
+    private void Advice_ItemClick(object sender, ItemClickEventArgs e)
+    {
+        if (e.ClickedItem is DeletionAdvice item) ListOf(item).Set(item, !item.IsSelected, IsShiftDown);
+    }
+
+    private void Advice_Ticked(object sender, RoutedEventArgs e)
+    {
+        if (sender is CheckBox { Tag: DeletionAdvice item } box) ListOf(item).Set(item, box.IsChecked == true, IsShiftDown);
+    }
+
+    private void TickAllSuggestions_Click(object sender, RoutedEventArgs e) => TickAll(Advisor.Suggestions);
+    private void TickAllLargest_Click(object sender, RoutedEventArgs e) => TickAll(ViewModel.LargestFiles);
+
+    private static void TickAll(DeletionSelection list)
+    {
+        bool tick = list.AllTicked != true;
+        list.SetAll(_ => tick);
+    }
+
+    private DeletionSelection ListOf(DeletionAdvice item) => ViewModel.LargestFiles.Items.Contains(item) ? ViewModel.LargestFiles : Advisor.Suggestions;
+
+    private static bool IsShiftDown => Microsoft.UI.Input.InputKeyboardSource.GetKeyStateForCurrentThread(global::Windows.System.VirtualKey.Shift)
+        .HasFlag(global::Windows.UI.Core.CoreVirtualKeyStates.Down);
+
+    private async void AdviceAction_Click(object sender, RoutedEventArgs e)
+    {
+        if (sender is not Button { Tag: DeletionAdvice item }) return;
+        if (item.CanRecycle)
+        {
+            await Advisor.DeleteOneAsync(item);
+            return;
+        }
+
+        switch (item.Place)
+        {
+            case CleanupPlace.Maintenance:
+                (App.MainWindow as MainWindow)?.NavigateToTag("System");
+                App.Services.GetRequiredService<SystemMaintenanceViewModel>().ScanJunkCommand.Execute(null);
+                break;
+            case CleanupPlace.MoreWays:
+                MoreWays.StartBringIntoView();
+                Reclaim.CheckCommand.Execute(null);
+                break;
+            case CleanupPlace.WindowsSettings:
+                await global::Windows.System.Launcher.LaunchUriAsync(new Uri("ms-settings:storagesense"));
+                break;
+        }
     }
 
     private void Folder_ItemClick(object sender, ItemClickEventArgs e)
@@ -52,7 +103,7 @@ public sealed partial class StoragePage : Page
 
     private void AlwaysKeep_Click(object sender, RoutedEventArgs e)
     {
-        if (sender is Button { Tag: string path }) Advisor.AlwaysKeep(path);
+        if (sender is FrameworkElement { Tag: string path }) Advisor.AlwaysKeep(path);
     }
 
     private void StopKeeping_Click(object sender, RoutedEventArgs e)
